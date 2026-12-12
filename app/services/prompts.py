@@ -139,6 +139,11 @@ def scene_prompt(
     lyric_cue: str,
     shot: str,
 ) -> str:
+    if episode.photo_story:
+        return (
+            f"Keep supplied photograph {scene_index + 1} unchanged. {shot}. {action} "
+            "No new faces, no flashing, no frightening imagery."
+        )
     characters = ", ".join(featured_characters(episode))
     return (
         "Original premium preschool 3D animation, 16:9, rich commercial YouTube quality. "
@@ -243,6 +248,7 @@ def generate_storyboard(episode: Episode) -> list[dict[str, Any]]:
         if plan:
             beat = plan[round(index * (len(plan) - 1) / (count - 1))]
             action, word = beat["action"], beat["word"]
+            shot = beat.get("shot", shot)
             if beat["lyric_cue"] in sung_lines:
                 lyric_cue = beat["lyric_cue"]
         elif concept.get("guided") and not progression:

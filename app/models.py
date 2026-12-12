@@ -47,6 +47,7 @@ class AssetKind(str, enum.Enum):
     MUSIC = "music"
     STORYBOARD = "storyboard"
     CHARACTER_REFERENCE = "character_reference"
+    PHOTO = "photo"
     VIDEO_SCENE = "video_scene"
     THUMBNAIL = "thumbnail"
     SUBTITLES = "subtitles"
@@ -57,6 +58,10 @@ class AssetKind(str, enum.Enum):
 
 class Episode(Base):
     __tablename__ = "episodes"
+
+    @property
+    def photo_story(self) -> bool:
+        return (self.concept_json or {}).get("photo_story") is True
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     title: Mapped[str] = mapped_column(String(180), nullable=False)

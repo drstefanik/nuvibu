@@ -182,6 +182,8 @@ form>.check:not(.run .check){margin:18px 0}
 .storyboard{display:grid;gap:10px}
 .scene{border:1px solid var(--line);border-radius:14px;padding:15px 16px;min-width:0}
 .scene[open]{border-color:#b9a3fa;background:#fbfaff}
+.story-photo{display:block;width:100%;border-radius:11px;margin:12px 0}
+.fold .actions label,.fold .actions input{min-width:0;max-width:100%}
 .scene summary{gap:15px}
 .scene-number{border-radius:10px;background:var(--tint);color:var(--violet);width:36px;height:36px}
 .scene-content{flex:1;display:grid;gap:3px;overflow-wrap:anywhere;min-width:0}

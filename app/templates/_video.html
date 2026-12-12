@@ -1,10 +1,27 @@
 <section class="stage panel" id="character-reference" aria-label="Video">
-  <h2>{{ 'Prima di creare il video' if step == 4 else 'Personaggi e sfondo' }}</h2>
+  <h2>{{ 'Prima di creare il video' if step == 4 else 'Le foto della storia' if episode.photo_story else 'Personaggi e sfondo' }}</h2>
   {% if selected_music and step == 4 %}
-    <p class="intro">Ascolta il brano e controlla le tre immagini che guideranno Veo.</p>
+    <p class="intro">{{ 'Ascolta il brano e controlla le foto in ordine di montaggio.' if episode.photo_story else 'Ascolta il brano e controlla le tre immagini che guideranno Veo.' }}</p>
     <audio controls preload="metadata" src="/assets/{{ selected_music.id }}"></audio>
     {% if can_regenerate_music %}<a class="small-link" href="#music-review">Vuoi cambiare musica?</a>{% endif %}
   {% endif %}
+  {% if episode.photo_story %}
+  <p class="note">Ogni scena mantiene la sua fotografia per la durata scelta. Lo Studio monta le immagini senza inviarle a Veo.</p>
+  <div class="grid references">
+    {% for number, photo in photos|dictsort %}
+    <figure>
+      <a href="/assets/{{ photo.id }}" target="_blank" rel="noopener"><img src="/assets/{{ photo.id }}" loading="lazy" alt="Scena {{ number }}"></a>
+      <figcaption>{{ number }} · {{ (episode.storyboard_json or episode.concept_json.starter_plan)[number - 1].word }}</figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+  {% if not has_reference %}<p role="alert" class="alert">Manca un’immagine. Controlla il pacchetto e importalo di nuovo.</p>{% endif %}
+  {% if step == 4 and not active_job and has_reference %}
+    {{ run('qc', 'Monta la storia', remaining_estimated_cost) }}
+  {% elif step < 4 %}
+    <div class="actions"><a class="button" href="#{{ steps[step-1][0] }}">Torna alla fase corrente {{ icon('right',17) }}</a></div>
+  {% endif %}
+  {% else %}
   <div class="panel-heading">
     <h3>In scena</h3>
     {% if has_reference %}<span class="badge done">3/3 completo</span>{% endif %}
@@ -94,5 +111,6 @@
     {% endif %}
   {% elif step < 4 %}
     <div class="actions"><a class="button" href="#{{ steps[step-1][0] }}">Torna alla fase corrente {{ icon('right',17) }}</a></div>
+  {% endif %}
   {% endif %}
 </section>

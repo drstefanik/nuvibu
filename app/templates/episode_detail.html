@@ -11,13 +11,13 @@
 {% set preflight = editorial_preflight.get('result', {}) if editorial_preflight else {} %}
 
 {% macro consent(cost, retry=false) %}
-  {% if live %}
+  {% if live and not (episode.photo_story and cost == 0) %}
     <label class="check"><input type="checkbox" name="confirm_cost" value="true" required autocomplete="off">
       <span>Confermo {{ 'la ripresa e ' if retry }}la spesa stimata di <strong>${{ "%.2f"|format(cost) }}</strong>.</span>
     </label>
   {% else %}
     <input type="hidden" name="confirm_cost" value="true">
-    <small>Prova locale senza costi</small>
+    <small>{{ 'Montaggio senza generazione video' if live else 'Prova locale senza costi' }}</small>
   {% endif %}
 {% endmacro %}
 
@@ -90,13 +90,20 @@
       <dl class="facts">
         <div><dt>Durata</dt><dd>{{ duration(episode.duration_seconds) }}</dd></div>
         <div><dt>Lingua</dt><dd>{{ 'Italiano' if episode.language == 'it' else 'Inglese' }}</dd></div>
-        <div><dt>Genere</dt><dd>{{ episode.theme|capitalize }}</dd></div>
+        <div><dt>Genere</dt><dd>{{ episode.theme|replace('_',' ')|capitalize }}</dd></div>
         <div><dt>Pubblico</dt><dd>{{ episode.age_min_months }}–{{ episode.age_max_months }} mesi</dd></div>
       </dl>
+      {% if episode.photo_story %}
+      <a class="look-link" href="#character-reference">
+        {% for image in photos.values() if image.selected %}<img src="/assets/{{ image.id }}" alt="">{% endfor %}
+        <span><small>Storia fotografica</small><strong>Vedi le immagini ({{ photos|length }})</strong></span>{{ icon('right',17) }}
+      </a>
+      {% else %}
       <a class="look-link" href="#character-reference">
         <img src="{{ selected_emma_look.thumbnail_url }}" alt="">
         <span><small>Look di Emma</small><strong>{{ selected_emma_look.display_name }}</strong></span>{{ icon('right',17) }}
       </a>
+      {% endif %}
     </section>
     <section class="panel costs">
       <h3>Costi dell’episodio</h3>
@@ -104,7 +111,11 @@
         <div><dt>Registrati</dt><dd>${{ "%.2f"|format(episode.actual_cost_usd) }}</dd></div>
         <div><dt>Stima iniziale</dt><dd>${{ "%.2f"|format(estimated_cost) }}</dd></div>
       </dl>
-      <small>{{ 'Confermerai le spese di musica e video separatamente.' if live else 'In modalità prova non consumi crediti.' }}</small>
+      {% if live and episode.photo_story %}
+        <small>Solo la generazione della canzone richiede crediti. Le immagini restano nello Studio.</small>
+      {% else %}
+        <small>{{ 'Confermerai le spese di musica e video separatamente.' if live else 'In modalità prova non consumi crediti.' }}</small>
+      {% endif %}
     </section>
     {% if step == 5 and growth.confidence != 'nessun dato' %}
     <a class="panel" href="/growth">{{ icon('stats',17) }} Statistiche · {{ growth.score }}/100</a>

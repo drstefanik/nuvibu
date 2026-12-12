@@ -52,6 +52,7 @@ from .render import (
     create_thumbnail_variants,
     make_vertical_short,
     mux_music,
+    photo_clip,
 )
 from .safety import review_episode
 
@@ -95,6 +96,7 @@ BUDGET_RESERVATION_STEP_KEY = "budget_reservation_step"
 DAILY_BUDGET_ADVISORY_LOCK_ID = 0x4E5556494255
 _SQLITE_DAILY_BUDGET_LOCK = threading.RLock()
 EDITABLE_DRAFT_ASSET_KINDS = {
+    AssetKind.PHOTO,
     AssetKind.LYRICS,
     AssetKind.STORYBOARD,
     AssetKind.CHARACTER_REFERENCE,
@@ -860,7 +862,7 @@ class PipelineService:
         *,
         remaining_only: bool,
     ) -> float:
-        if self.settings.provider_mode == "mock":
+        if episode.photo_story or self.settings.provider_mode == "mock":
             return 0.0
         # Cost estimates must not try to write a song for an unfinished brief.
         storyboard = episode.storyboard_json or [
@@ -1757,6 +1759,8 @@ class PipelineService:
     ) -> list[dict]:
         if not 2 <= len(scenes) <= 100:
             raise ValueError("Storyboard must contain between 2 and 100 scenes")
+        if episode.photo_story and len(scenes) != len(episode.concept_json["starter_plan"]):
+            raise ValueError("Mantieni una scena per ogni immagine importata.")
 
         normalized: list[dict] = []
         elapsed = 0
@@ -2246,6 +2250,12 @@ class PipelineService:
         return [Path(legacy.path)] if legacy is not None else []
 
     def reference_pack_complete(self, episode: Episode) -> bool:
+        if episode.photo_story:
+            frames = self._assets(episode, AssetKind.PHOTO)
+            return (
+                [a.variant for a in frames] == list(range(1, len(episode.concept_json["starter_plan"]) + 1))
+                and all(Path(a.path).is_file() for a in frames)
+            )
         roles = {
             self.explicit_reference_role(asset)
             for asset in self.reference_pack_assets(episode)
@@ -2261,7 +2271,7 @@ class PipelineService:
     def reference_pack_mutable(self, episode: Episode) -> bool:
         """Return whether the pack can still be changed without invalidation."""
 
-        if self.active_job(episode) is not None or episode.qc_json:
+        if episode.photo_story or self.active_job(episode) is not None or episode.qc_json:
             return False
         dependent_asset = self.db.scalar(
             select(Asset.id)
@@ -2744,6 +2754,32 @@ class PipelineService:
             {"emma": source},
         )[0]
 
+    def _render_photo_scenes(self, episode: Episode) -> None:
+        # A missing picture must never fall back to a paid video generation.
+        frames = self._valid_assets(episode, AssetKind.PHOTO)
+        if [a.variant for a in frames] != list(range(1, len(episode.storyboard_json) + 1)):
+            raise RuntimeError("Una delle immagini della storia manca o è danneggiata.")
+        self._discard_invalid_assets(episode, AssetKind.VIDEO_SCENE)
+        existing = {a.variant for a in self._valid_assets(episode, AssetKind.VIDEO_SCENE)}
+        root = self._asset_episode_dir(episode) / "scenes"
+        with tempfile.TemporaryDirectory() as temp:
+            for frame, scene in zip(frames, episode.storyboard_json, strict=True):
+                if frame.variant in existing:
+                    continue
+                seconds = int(scene["duration_seconds"])
+                clip = Path(temp) / f"photo-{frame.variant:02d}.mp4"
+                photo_clip(Path(frame.path), clip, seconds)
+                self._copy_completed_file(clip, root / clip.name)
+                self._asset(
+                    episode, kind=AssetKind.VIDEO_SCENE, variant=frame.variant,
+                    path=root / clip.name, mime_type="video/mp4", provider="local-photo",
+                    duration_seconds=seconds, selected=True, width=1280, height=720,
+                    metadata={"source_asset": frame.id, "planned_duration_seconds": seconds},
+                )
+                self.db.commit()
+        episode.status = EpisodeStatus.SCENES_READY
+        self.db.commit()
+
     def generate_scenes(self, episode: Episode) -> None:
         if not episode.storyboard_json:
             self.generate_storyboard(episode)
@@ -2756,6 +2792,9 @@ class PipelineService:
             )
         if self.settings.provider_mode == "live":
             self.require_editorial_preflight(episode)
+        if episode.photo_story:
+            self._render_photo_scenes(episode)
+            return
         references = self.reference_images(episode)
         if self.settings.provider_mode == "live" and not references:
             raise RuntimeError(

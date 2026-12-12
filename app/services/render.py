@@ -43,6 +43,18 @@ def probe(path: Path) -> dict:
     return json.loads(completed.stdout)
 
 
+def photo_clip(source: Path, output: Path, seconds: int) -> None:
+    """Encode the supplied frame once and hold it for the approved shot."""
+    run([
+        "ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-f", "image2",
+        "-pattern_type", "none", "-c:v", "png", "-i", str(source),
+        "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,"
+        f"pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration={seconds}",
+        "-t", str(seconds), "-an", "-c:v", "libx264", "-tune", "stillimage",
+        "-preset", "veryfast", "-crf", "17", "-movflags", "+faststart", str(output),
+    ])
+
+
 def concatenate_scenes(
     scene_paths: list[Path],
     output_path: Path,

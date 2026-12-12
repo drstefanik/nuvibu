@@ -20,6 +20,9 @@
           <small class="timing">{{ scene.start_seconds }}–{{ scene.start_seconds + scene.duration_seconds }} s</small>
           {{ icon('chevron',16) }}
         </summary>
+        {% if photos.get(loop.index) %}
+          <img class="story-photo" loading="lazy" src="/assets/{{ photos[loop.index].id }}" alt="{{ scene.action }}">
+        {% endif %}
         {% if storyboard_editable %}
         <div class="fields">
           <input type="hidden" name="scene_index" value="{{ scene.index }}">

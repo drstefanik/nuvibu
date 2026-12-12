@@ -17,7 +17,7 @@
     <p class="intro">Prima di creare la musica dovrai approvare il testo e le scene.</p>
   {% endif %}
   <div class="music-brief">
-    <strong>{{ icon('music',19) }} {{ episode.theme|capitalize }} · {{ episode.bpm }} BPM</strong>
+    <strong>{{ icon('music',19) }} {{ episode.theme|replace('_',' ')|capitalize }} · {{ episode.bpm }} BPM</strong>
     <p>{{ episode.music_direction }}</p>
   </div>
   {% if storyboard_approved and not active_job and not has_music and step == 3 %}

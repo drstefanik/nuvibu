@@ -1,6 +1,9 @@
 from contextlib import contextmanager
+from io import BytesIO
+import json
 from pathlib import Path
 import re
+from zipfile import ZipFile
 
 import pytest
 
@@ -18,6 +21,99 @@ from tests.test_web_controls import _login
 
 
 ORIGIN = {"origin": "http://testserver"}
+
+
+def photo_package(*, missing=False, bad_cue=False, bad_image=False):
+    root = Path(__file__).resolve().parents[1] / "reference-packs" / "la-fattoria"
+    package = BytesIO()
+    lines = ["Emma vede un pulcino.", "Emma saluta il pulcino."]
+    cues = [
+        {"word": "pulcino", "action": "Emma guarda il piccolo pulcino.",
+         "shot": "Primo piano", "lyric_cue": line}
+        for line in lines
+    ]
+    if bad_cue:
+        cues[1]["lyric_cue"] = "Una frase assente dal testo."
+    with ZipFile(package, "w") as archive:
+        archive.writestr("episodio.json", json.dumps({
+            "version": 1, "cover": 2,
+            "episode": {"title": "Una visita", "theme": "storia_musicale",
+                        "hook": "Una visita in fattoria", "duration_seconds": 16},
+            "lyrics": "[Intro]\n" + "\n".join(lines), "scenes": cues,
+        }))
+        archive.write(root / "02-amici-episodio.png", "scene/01.png")
+        if not missing:
+            data = (root / "03-mondo-episodio.png").read_bytes()
+            archive.writestr("scene/02.png", data[:100] if bad_image else data)
+        archive.writestr("../unused.txt", "This member must not be extracted")
+    return {"package": ("story.zip", package.getvalue(), "application/zip")}
+
+
+def test_photo_story_import_and_local_render(studio, monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("A photo story must never instantiate a video provider")
+
+    monkeypatch.setattr("app.services.pipeline.get_video_provider", forbidden)
+    page = studio.post("/episodes/import", files=photo_package(), headers=ORIGIN)
+    assert page.status_code == 200 and "Vedi le immagini (2)" in page.text
+    url = page.url.path
+    with contextmanager(main.app.dependency_overrides[get_db])() as db:
+        ep = db.get(Episode, url.rsplit("/", 1)[1])
+        service = PipelineService(db, main.settings)
+        assert not ep.jobs and not service.content_is_approved(ep, "lyrics")
+        assert ep.photo_story and service.reference_pack_complete(ep)
+        assert not service.reference_images(ep)
+        assert not service.reference_pack_mutable(ep)
+        monkeypatch.setattr(main.settings, "provider_mode", "live")
+        assert service.estimate_cost(ep) == service.estimate_music_cost(ep)
+        monkeypatch.setattr(main.settings, "provider_mode", "mock")
+        song = ep.lyrics_text
+        cover = next(a for a in ep.assets if a.kind == AssetKind.PHOTO and a.selected)
+        assert cover.variant == 2
+        assert f"/assets/{cover.id}" in studio.get("/").text
+
+    revised = song + "\nCiao, ciao!"
+    scene_page = studio.post(url + "/lyrics/approve", headers=ORIGIN, data={
+        "lyrics_text": revised, "prepare_storyboard": "true",
+    })
+    assert scene_page.text.count('class="story-photo"') == 2
+    with contextmanager(main.app.dependency_overrides[get_db])() as db:
+        ep = db.get(Episode, url.rsplit("/", 1)[1])
+        service = PipelineService(db, main.settings)
+        assert ep.lyrics_text == revised
+        assert ep.storyboard_json[0]["shot"] == "Primo piano"
+        assert "3D animation" not in ep.storyboard_json[0]["prompt"]
+        service.generate_scenes(ep)
+        service.generate_scenes(ep)
+        clips = service._valid_assets(ep, AssetKind.VIDEO_SCENE)
+        assert [a.variant for a in clips] == [1, 2]
+        assert all(a.provider == "local-photo" and a.cost_usd == 0 for a in clips)
+        Path(service._assets(ep, AssetKind.PHOTO)[0].path).unlink()
+        assert not service.reference_pack_complete(ep)
+        with pytest.raises(RuntimeError, match="manca"):
+            service.generate_scenes(ep)
+
+
+@pytest.mark.parametrize("problem", ["missing", "bad_cue", "bad_image", "malformed"])
+def test_invalid_photo_package_leaves_no_draft(studio, problem):
+    files = ({"package": ("test.zip", b"invalid data")} if problem == "malformed" else
+             photo_package(**{problem: True}))
+    response = studio.post("/episodes/import", files=files, headers=ORIGIN)
+    assert response.status_code == 400
+    assert 'class="episode-card"' not in studio.get("/").text
+    assert not list(main.settings.asset_dir.iterdir())
+
+
+def test_seasonal_arrangement():
+    plan = build_music_v2_composition_plan(
+        lyrics="[Intro]\nToc toc toc!\n[Finale]\nSuona la festa!",
+        duration_seconds=16, bpm=90,
+        music_direction="Voce femminile, valzer natalizio in tre quarti. Tre colpi alla porta. Campanello dorato.",
+    )
+    opening, closing = plan["chunks"]
+    assert "gentle waltz in 3/4 time" in opening["positive_styles"]
+    assert "open with three soft rhythmic knocks on wood" in opening["positive_styles"]
+    assert "a bright handbell answers the final sung three-note call" in closing["positive_styles"]
 
 
 @pytest.fixture

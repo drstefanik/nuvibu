@@ -43,6 +43,9 @@ ITALIAN_DIRECTION_MARKERS = (
     "voce",
 )
 DIRECTION_STYLE_MAPPINGS = (
+    (("natalizio",), "original festive Christmas pop, warm strings and pizzicato"),
+    (("in tre quarti",), "gentle waltz in 3/4 time"),
+    (("mani sul din",), "clap on din, a soft sleepy don, a smiling sung dan"),
     (("ninna nanna", "lullaby"), "quiet lullaby with a soft steady pulse and a gentle ending"),
     (("carillon",), "delicate music box with warm strings"),
     (("pianoforte",), "warm piano"),
@@ -312,7 +315,16 @@ def build_music_v2_composition_plan(
                 "simple melody for very young children",
             ]
         normalized_name = name.casefold()
+        if "campanello dorato" in direction.casefold():
+            if "final" in normalized_name or "outro" in normalized_name:
+                positive_styles.append("a bright handbell answers the final sung three-note call")
+            elif "ora suona" in " ".join(lines).casefold():
+                positive_styles.append("the first real handbell sound answers the sung dan in the second half")
+            else:
+                positive_styles.append("perform all bell syllables with voices only until the finale")
         if index == 0 or "intro" in normalized_name:
+            if "tre colpi alla porta" in direction.casefold():
+                positive_styles.append("open with three soft rhythmic knocks on wood")
             if direction:
                 positive_styles.append(
                     "opening follows the supplied direction with no generic slow nursery intro"

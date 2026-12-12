@@ -6,6 +6,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from ipaddress import ip_address
 import logging
+import shutil
 import secrets
 import tempfile
 import time
@@ -55,6 +56,7 @@ from .reference_presets import (
 from .schemas import EpisodeCreate, MetricCreate, PipelineRequest
 from .services.analytics import sync_youtube_metrics
 from .services.growth import calculate_growth_score, latest_metric
+from .services.photo_story import unpack_story
 from .services.pipeline import (
     ActiveJobError,
     EDITORIAL_QC_KEY,
@@ -774,11 +776,14 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
         .where(Asset.kind == AssetKind.CHARACTER_REFERENCE, Asset.variant == 3)
         .order_by(Asset.created_at)
     ).all())
+    photos = dict(db.execute(
+        select(Asset.episode_id, Asset.id).where(Asset.kind == AssetKind.PHOTO, Asset.selected.is_(True))
+    ).all())
     busy = set(db.scalars(
         select(Job.episode_id).where(Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]))
     ))
     return templates.TemplateResponse(request, "dashboard.html", {
-        **studio_context(), "episodes": episodes, "covers": {**worlds, **covers},
+        **studio_context(), "episodes": episodes, "covers": {**worlds, **photos, **covers},
         "busy": busy,
     })
 
@@ -792,7 +797,7 @@ def new_episode(request: Request, idea: str = "", starter: str = ""):
 
 
 def _create_episode(db: Session, payload: EpisodeCreate, *, look_id: str = NEW_EPISODE_DEFAULT_LOOK_ID,
-                    concept: dict | None = None) -> Episode:
+                    concept: dict | None = None, commit: bool = True) -> Episode:
     if payload.duration_seconds > settings.max_episode_seconds:
         raise HTTPException(
             status_code=400,
@@ -810,8 +815,11 @@ def _create_episode(db: Session, payload: EpisodeCreate, *, look_id: str = NEW_E
         **payload.model_dump(),
     )
     db.add(episode)
-    db.commit()
-    db.refresh(episode)
+    if commit:
+        db.commit()
+        db.refresh(episode)
+    else:
+        db.flush()
     return episode
 
 
@@ -830,6 +838,36 @@ def _start_free_step(db: Session, episode: Episode, step: str) -> RedirectRespon
         logger.exception("Could not start %s on %s", step, episode.id)
         location += "?notice=draft"
     return RedirectResponse(location, status_code=303)
+
+
+@app.post("/episodes/import")
+def import_photo_story(package: UploadFile = File(...), db: Session = Depends(get_db)):
+    with tempfile.TemporaryDirectory() as temp:
+        staging = Path(temp)
+        try:
+            story = unpack_story(package.file, staging)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        episode = _create_episode(db, story.episode, commit=False, concept={
+            "guided": True, "photo_story": True,
+            "starter_plan": [cue.model_dump() for cue in story.scenes],
+        })
+        service = PipelineService(db, settings)
+        directory = settings.asset_dir / episode.id
+        try:
+            for number in range(1, len(story.scenes) + 1):
+                name = f"{number:02d}.png"
+                target = directory / "photos" / name
+                service._copy_completed_file(staging / name, target)
+                service._asset(episode, kind=AssetKind.PHOTO, path=target, mime_type="image/png",
+                               provider="photo-story", variant=number, selected=number == story.cover)
+            # This commits all of the draft at once. No approval or job on import.
+            service.update_lyrics_draft(episode, story.lyrics)
+        except Exception:
+            db.rollback()
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
+    return RedirectResponse(f"/episodes/{episode.id}", status_code=303)
 
 
 @app.post("/episodes/quick")
@@ -1067,6 +1105,7 @@ def episode_detail(
             "selected_music": selected_music,
             "can_regenerate_music": service.can_regenerate_music(episode),
             "has_reference": service.reference_pack_complete(episode),
+            "photos": {a.variant: a for a in episode.assets if a.kind == AssetKind.PHOTO},
             "reference_pack_mutable": service.reference_pack_mutable(episode),
             "reference_assets": reference_assets,
             "legacy_reference": legacy_reference,

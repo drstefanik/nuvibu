@@ -1,6 +1,16 @@
 {% extends "base.html" %}
 {% block content %}
 {% include "_composer.html" %}
+<details class="fold">
+  <summary>{{ icon('images',18) }} Importa una storia fotografica {{ icon('chevron',16) }}</summary>
+  <form class="actions" action="/episodes/import" method="post" enctype="multipart/form-data" data-studio>
+    <label>Pacchetto Nuvibù · ZIP fino a 30 MB
+      <input type="file" name="package" accept=".zip,application/zip" required>
+    </label>
+    <button class="button" type="submit">Importa bozza</button>
+  </form>
+  <p class="note">Carica testo, regia e immagini. Potrai rivedere la bozza prima di avviare la musica.</p>
+</details>
 
 {% if episodes %}
 {% set phases = {
@@ -34,7 +44,7 @@
       <div class="card-info">
         <div class="card-line"><span class="badge {{ group }}"><i></i>{{ status }}</span><small>{{ episode.updated_at.strftime('%d/%m/%Y') }}</small></div>
         <h3>{{ episode.title }}</h3>
-        <div class="card-line"><p>{{ episode.theme|capitalize }} · {{ episode.language|upper }}</p>{{ icon('right',18) }}</div>
+        <div class="card-line"><p>{{ episode.theme|replace('_',' ')|capitalize }} · {{ episode.language|upper }}</p>{{ icon('right',18) }}</div>
       </div>
     </a>
     {% endfor %}
