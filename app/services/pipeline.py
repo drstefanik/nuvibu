@@ -1635,7 +1635,7 @@ class PipelineService:
             paths.extend(path for path in render_root.iterdir() if path.is_file())
         return paths
 
-    def update_lyrics_draft(self, episode: Episode, text: str) -> Asset:
+    def update_lyrics_draft(self, episode: Episode, text: str, *, commit: bool = True) -> Asset:
         """Replace an unpaid lyrics draft and invalidate its free storyboard."""
 
         lyrics = text.strip()
@@ -1680,6 +1680,8 @@ class PipelineService:
             if asset.kind in {AssetKind.LYRICS, AssetKind.STORYBOARD}
         ]
         replaced_paths = {Path(asset.path) for asset in replaced_assets}
+        if not commit and replaced_paths:
+            raise ValueError("Only a new draft can be staged before its reference pack.")
         for asset in replaced_assets:
             self.db.delete(asset)
 
@@ -1717,6 +1719,9 @@ class PipelineService:
         )
         episode.status = EpisodeStatus.LYRICS_READY
         self._update_actual_cost(episode)
+        if not commit:
+            self.db.flush()
+            return asset
         self.db.commit()
         for old_path in replaced_paths:
             if old_path != path:

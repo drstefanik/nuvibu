@@ -2,14 +2,14 @@
 {% block content %}
 {% include "_composer.html" %}
 <details class="fold">
-  <summary>{{ icon('images',18) }} Importa una storia fotografica {{ icon('chevron',16) }}</summary>
+  <summary>{{ icon('images',18) }} Importa un episodio {{ icon('chevron',16) }}</summary>
   <form class="actions" action="/episodes/import" method="post" enctype="multipart/form-data" data-studio>
     <label>Pacchetto Nuvibù · ZIP fino a 30 MB
       <input type="file" name="package" accept=".zip,application/zip" required>
     </label>
     <button class="button" type="submit">Importa bozza</button>
   </form>
-  <p class="note">Carica testo, regia e immagini. Potrai rivedere la bozza prima di avviare la musica.</p>
+  <p class="note">Il pacchetto del cartone prepara testo, scene, personaggi e sfondo per Veo. I vecchi pacchetti fotografici restano montaggi di immagini. L’importazione è gratuita.</p>
 </details>
 
 {% if episodes %}

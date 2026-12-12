@@ -104,6 +104,55 @@ def test_invalid_photo_package_leaves_no_draft(studio, problem):
     assert not list(main.settings.asset_dir.iterdir())
 
 
+def cartoon_package(problem=""):
+    data = photo_package()["package"][1]
+    package = BytesIO()
+    with ZipFile(BytesIO(data)) as original, ZipFile(package, "w") as archive:
+        manifest = json.loads(original.read("episodio.json"))
+        manifest.pop("cover")
+        manifest.update(version=2, emma_look_id="emma-cream-winter-v1")
+        if problem == "look":
+            manifest["emma_look_id"] = "unused"
+        if problem == "mixed":
+            archive.writestr("scene/01.png", original.read("scene/01.png"))
+        archive.writestr("episodio.json", json.dumps(manifest))
+        archive.writestr("reference/friends.png", original.read("scene/01.png"))
+        if problem != "missing":
+            archive.writestr("reference/world.png", original.read("scene/02.png"))
+    return {"package": ("cartoon.zip", package.getvalue(), "application/zip")}
+
+
+def test_cartoon_import_preserves_motion_and_requires_cost_confirmation(studio):
+    page = studio.post("/episodes/import", files=cartoon_package(), headers=ORIGIN)
+    assert page.status_code == 200 and "3/3 completo" in page.text
+    url = page.url.path
+    with contextmanager(main.app.dependency_overrides[get_db])() as db:
+        ep = db.get(Episode, url.rsplit("/", 1)[1])
+        service = PipelineService(db, main.settings)
+        assert not ep.photo_story and not ep.jobs
+        assert len(service.reference_images(ep)) == 3
+        assert service.selected_emma_look_id(ep) == "emma-cream-winter-v1"
+        assert not service.content_is_approved(ep, "lyrics")
+        assert not any(a.kind in {AssetKind.PHOTO, AssetKind.VIDEO_SCENE} for a in ep.assets)
+        assert ep.actual_cost_usd == 0
+        song = ep.lyrics_text
+    scene_page = studio.post(url + "/lyrics/approve", headers=ORIGIN, data={
+        "lyrics_text": song, "prepare_storyboard": "true",
+    })
+    assert 'data-current="storyboard-review"' in scene_page.text
+    with contextmanager(main.app.dependency_overrides[get_db])() as db:
+        ep = db.get(Episode, url.rsplit("/", 1)[1])
+        assert ep.storyboard_json[0]["shot"] == "Primo piano"
+        assert all("3D animation" in scene["prompt"] for scene in ep.storyboard_json)
+
+
+@pytest.mark.parametrize("problem", ["missing", "look", "mixed"])
+def test_cartoon_import_rejects_ambiguous_or_incomplete_pack(studio, problem):
+    response = studio.post("/episodes/import", files=cartoon_package(problem), headers=ORIGIN)
+    assert response.status_code == 400
+    assert 'class="episode-card"' not in studio.get("/").text
+
+
 def test_seasonal_arrangement():
     plan = build_music_v2_composition_plan(
         lyrics="[Intro]\nToc toc toc!\n[Finale]\nSuona la festa!",

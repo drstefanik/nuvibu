@@ -56,7 +56,7 @@ from .reference_presets import (
 from .schemas import EpisodeCreate, MetricCreate, PipelineRequest
 from .services.analytics import sync_youtube_metrics
 from .services.growth import calculate_growth_score, latest_metric
-from .services.photo_story import unpack_story
+from .services.photo_story import CartoonBrief, unpack_story
 from .services.pipeline import (
     ActiveJobError,
     EDITORIAL_QC_KEY,
@@ -841,20 +841,32 @@ def _start_free_step(db: Session, episode: Episode, step: str) -> RedirectRespon
 
 
 @app.post("/episodes/import")
-def import_photo_story(package: UploadFile = File(...), db: Session = Depends(get_db)):
+def import_episode_draft(package: UploadFile = File(...), db: Session = Depends(get_db)):
     with tempfile.TemporaryDirectory() as temp:
         staging = Path(temp)
         try:
             story = unpack_story(package.file, staging)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        episode = _create_episode(db, story.episode, commit=False, concept={
-            "guided": True, "photo_story": True,
+        cartoon = isinstance(story, CartoonBrief)
+        look_id = story.emma_look_id if cartoon else NEW_EPISODE_DEFAULT_LOOK_ID
+        episode = _create_episode(db, story.episode, commit=False, look_id=look_id, concept={
+            "guided": True, "photo_story": not cartoon,
             "starter_plan": [cue.model_dump() for cue in story.scenes],
         })
         service = PipelineService(db, settings)
         directory = settings.asset_dir / episode.id
         try:
+            if cartoon:
+                # Import the editable brief in one transaction. No clips, jobs,
+                # approvals or remote calls. Emma always comes from the catalog.
+                service.update_lyrics_draft(episode, story.lyrics, commit=False)
+                service.save_reference_pack(episode, {
+                    "emma": service.selected_emma_look(episode).reference_path,
+                    "friends": staging / "friends.png",
+                    "world": staging / "world.png",
+                }, emma_look_id=look_id)
+                return RedirectResponse(f"/episodes/{episode.id}", status_code=303)
             for number in range(1, len(story.scenes) + 1):
                 name = f"{number:02d}.png"
                 target = directory / "photos" / name
