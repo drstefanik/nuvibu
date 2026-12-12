@@ -1,34 +1,38 @@
+{% from "ui.html" import icon, logo, duration %}
 <!doctype html>
 <html lang="it">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#fcfbff">
   <title>{% block title %}Nuvibù Studio{% endblock %}</title>
   <link rel="icon" type="image/png" href="/static/nuvibu-avatar.png">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="preload" href="/static/fonts/nunito.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="/static/style.css?v=studio3">
+  <script defer src="/static/studio.js?v=studio2"></script>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Salta al contenuto</a>
+{% block header %}
 <header class="topbar">
-  <a class="brand" href="/">
-    <img class="brand-logo" src="/static/nuvibu-avatar.png" alt="Emma, protagonista di Nuvibù">
-    <span><strong>Nuvibù Studio</strong><small>EMMA &amp; FRIENDS</small></span>
-  </a>
-  <nav aria-label="Navigazione principale">
-    <a href="/growth">Growth Lab</a>
-    <a class="button button-primary nav-new" href="/episodes/new" aria-label="Nuovo episodio">
-      <span class="nav-new-icon" aria-hidden="true">+</span>
-      <span class="nav-new-label">Nuovo episodio</span>
-    </a>
-    <span class="mode {{ 'mode-live' if settings.provider_mode == 'live' else '' }}">
-      {{ 'LIVE • COSTI ATTIVI' if settings.provider_mode == 'live' else 'MOCK • SENZA COSTI' }}
-    </span>
-    <form class="logout-form" action="/logout" method="post">
-      <button class="button button-quiet" type="submit">Esci</button>
-    </form>
-  </nav>
+  <div class="wrap top-inner">
+    <a class="brand" href="/" aria-label="Nuvibù Studio">{{ logo() }}</a>
+    <nav aria-label="Navigazione principale">
+      <a href="/" {% if request.url.path != '/growth' %}aria-current="page"{% endif %}>{{ icon('scene') }}Episodi</a>
+      <a href="/growth" {% if request.url.path == '/growth' %}aria-current="page"{% endif %}>{{ icon('stats',18) }}Statistiche</a>
+    </nav>
+    <div class="account">
+      {% if settings.provider_mode == "live" %}
+      <span class="mode live"><i></i>Produzione</span>
+      {% else %}
+      <span class="mode"><i></i>Modalità prova</span>
+      {% endif %}
+      <form action="/logout" method="post"><button class="quiet" type="submit" aria-label="Esci dallo studio">{{ icon('exit',18) }}<span>Esci</span></button></form>
+    </div>
+  </div>
 </header>
-<main class="page" id="main-content">{% block content %}{% endblock %}</main>
-<footer>Console privata • revisione umana obbligatoria • upload YouTube inizialmente privato</footer>
+{% endblock %}
+<main class="wrap page" id="main-content">{% block content %}{% endblock %}</main>
 </body>
 </html>

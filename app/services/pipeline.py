@@ -40,16 +40,19 @@ from ..providers.veo import veo_price_per_second
 from .prompts import (
     emma_visual_guard,
     generate_storyboard,
+    scene_durations,
     music_prompt,
     publish_metadata,
     scene_prompt,
 )
 from .lyrics_engine import generate_song
+from .starter_songs import SONGS, starter_script
 from .render import (
     concatenate_scenes,
     create_thumbnail_variants,
     make_vertical_short,
     mux_music,
+    photo_clip,
 )
 from .safety import review_episode
 
@@ -93,6 +96,7 @@ BUDGET_RESERVATION_STEP_KEY = "budget_reservation_step"
 DAILY_BUDGET_ADVISORY_LOCK_ID = 0x4E5556494255
 _SQLITE_DAILY_BUDGET_LOCK = threading.RLock()
 EDITABLE_DRAFT_ASSET_KINDS = {
+    AssetKind.PHOTO,
     AssetKind.LYRICS,
     AssetKind.STORYBOARD,
     AssetKind.CHARACTER_REFERENCE,
@@ -858,9 +862,13 @@ class PipelineService:
         *,
         remaining_only: bool,
     ) -> float:
-        if self.settings.provider_mode == "mock":
+        if episode.photo_story or self.settings.provider_mode == "mock":
             return 0.0
-        storyboard = episode.storyboard_json or generate_storyboard(episode)
+        # Cost estimates must not try to write a song for an unfinished brief.
+        storyboard = episode.storyboard_json or [
+            {"index": i, "duration_seconds": length}
+            for i, length in enumerate(scene_durations(episode.duration_seconds))
+        ]
         uses_reference = self.character_reference(episode) is not None
         existing_variants = (
             {
@@ -1627,7 +1635,7 @@ class PipelineService:
             paths.extend(path for path in render_root.iterdir() if path.is_file())
         return paths
 
-    def update_lyrics_draft(self, episode: Episode, text: str) -> Asset:
+    def update_lyrics_draft(self, episode: Episode, text: str, *, commit: bool = True) -> Asset:
         """Replace an unpaid lyrics draft and invalidate its free storyboard."""
 
         lyrics = text.strip()
@@ -1672,6 +1680,8 @@ class PipelineService:
             if asset.kind in {AssetKind.LYRICS, AssetKind.STORYBOARD}
         ]
         replaced_paths = {Path(asset.path) for asset in replaced_assets}
+        if not commit and replaced_paths:
+            raise ValueError("Only a new draft can be staged before its reference pack.")
         for asset in replaced_assets:
             self.db.delete(asset)
 
@@ -1709,6 +1719,9 @@ class PipelineService:
         )
         episode.status = EpisodeStatus.LYRICS_READY
         self._update_actual_cost(episode)
+        if not commit:
+            self.db.flush()
+            return asset
         self.db.commit()
         for old_path in replaced_paths:
             if old_path != path:
@@ -1751,6 +1764,8 @@ class PipelineService:
     ) -> list[dict]:
         if not 2 <= len(scenes) <= 100:
             raise ValueError("Storyboard must contain between 2 and 100 scenes")
+        if episode.photo_story and len(scenes) != len(episode.concept_json["starter_plan"]):
+            raise ValueError("Mantieni una scena per ogni immagine importata.")
 
         normalized: list[dict] = []
         elapsed = 0
@@ -1914,15 +1929,22 @@ class PipelineService:
         self._clear_content_approvals(episode, "lyrics", "storyboard")
         episode.storyboard_json = []
         episode.qc_json = {}
-        catalog = self._catalog_episodes(episode)
-        generation = generate_song(
-            episode,
-            recent_episodes=catalog[:10],
-            catalog_episodes=catalog,
-        )
-        episode.lyrics_text = generation.lyrics
         concept = dict(episode.concept_json or {})
-        concept["editorial_generation"] = generation.diagnostics()
+        if concept.get("starter") in SONGS:
+            episode.lyrics_text, concept["starter_plan"] = starter_script(episode)
+            provider = "studio-starter"
+            metadata = {"starter": concept["starter"]}
+        else:
+            catalog = self._catalog_episodes(episode)
+            generation = generate_song(
+                episode,
+                recent_episodes=catalog[:10],
+                catalog_episodes=catalog,
+            )
+            episode.lyrics_text = generation.lyrics
+            concept["editorial_generation"] = generation.diagnostics()
+            provider = "editorial-engine-v2"
+            metadata = {"editorial_generation": concept["editorial_generation"]}
         episode.concept_json = concept
         title, description, tags = publish_metadata(episode)
         episode.publish_title = title
@@ -1935,11 +1957,9 @@ class PipelineService:
             kind=AssetKind.LYRICS,
             path=path,
             mime_type="text/plain",
-            provider="editorial-engine-v2",
+            provider=provider,
             selected=True,
-            metadata={
-                "editorial_generation": generation.diagnostics(),
-            },
+            metadata=metadata,
         )
         episode.status = EpisodeStatus.LYRICS_READY
         self.db.commit()
@@ -2235,6 +2255,12 @@ class PipelineService:
         return [Path(legacy.path)] if legacy is not None else []
 
     def reference_pack_complete(self, episode: Episode) -> bool:
+        if episode.photo_story:
+            frames = self._assets(episode, AssetKind.PHOTO)
+            return (
+                [a.variant for a in frames] == list(range(1, len(episode.concept_json["starter_plan"]) + 1))
+                and all(Path(a.path).is_file() for a in frames)
+            )
         roles = {
             self.explicit_reference_role(asset)
             for asset in self.reference_pack_assets(episode)
@@ -2250,7 +2276,7 @@ class PipelineService:
     def reference_pack_mutable(self, episode: Episode) -> bool:
         """Return whether the pack can still be changed without invalidation."""
 
-        if self.active_job(episode) is not None or episode.qc_json:
+        if episode.photo_story or self.active_job(episode) is not None or episode.qc_json:
             return False
         dependent_asset = self.db.scalar(
             select(Asset.id)
@@ -2733,6 +2759,32 @@ class PipelineService:
             {"emma": source},
         )[0]
 
+    def _render_photo_scenes(self, episode: Episode) -> None:
+        # A missing picture must never fall back to a paid video generation.
+        frames = self._valid_assets(episode, AssetKind.PHOTO)
+        if [a.variant for a in frames] != list(range(1, len(episode.storyboard_json) + 1)):
+            raise RuntimeError("Una delle immagini della storia manca o è danneggiata.")
+        self._discard_invalid_assets(episode, AssetKind.VIDEO_SCENE)
+        existing = {a.variant for a in self._valid_assets(episode, AssetKind.VIDEO_SCENE)}
+        root = self._asset_episode_dir(episode) / "scenes"
+        with tempfile.TemporaryDirectory() as temp:
+            for frame, scene in zip(frames, episode.storyboard_json, strict=True):
+                if frame.variant in existing:
+                    continue
+                seconds = int(scene["duration_seconds"])
+                clip = Path(temp) / f"photo-{frame.variant:02d}.mp4"
+                photo_clip(Path(frame.path), clip, seconds)
+                self._copy_completed_file(clip, root / clip.name)
+                self._asset(
+                    episode, kind=AssetKind.VIDEO_SCENE, variant=frame.variant,
+                    path=root / clip.name, mime_type="video/mp4", provider="local-photo",
+                    duration_seconds=seconds, selected=True, width=1280, height=720,
+                    metadata={"source_asset": frame.id, "planned_duration_seconds": seconds},
+                )
+                self.db.commit()
+        episode.status = EpisodeStatus.SCENES_READY
+        self.db.commit()
+
     def generate_scenes(self, episode: Episode) -> None:
         if not episode.storyboard_json:
             self.generate_storyboard(episode)
@@ -2745,6 +2797,9 @@ class PipelineService:
             )
         if self.settings.provider_mode == "live":
             self.require_editorial_preflight(episode)
+        if episode.photo_story:
+            self._render_photo_scenes(episode)
+            return
         references = self.reference_images(episode)
         if self.settings.provider_mode == "live" and not references:
             raise RuntimeError(

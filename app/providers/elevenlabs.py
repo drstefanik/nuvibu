@@ -43,6 +43,16 @@ ITALIAN_DIRECTION_MARKERS = (
     "voce",
 )
 DIRECTION_STYLE_MAPPINGS = (
+    (("natalizio",), "original festive Christmas pop, warm strings and pizzicato"),
+    (("in tre quarti",), "gentle waltz in 3/4 time"),
+    (("mani sul din",), "clap on din, a soft sleepy don, a smiling sung dan"),
+    (("ninna nanna", "lullaby"), "quiet lullaby with a soft steady pulse and a gentle ending"),
+    (("carillon",), "delicate music box with warm strings"),
+    (("pianoforte",), "warm piano"),
+    (("pop acustico",), "playful acoustic pop"),
+    (("percussioni leggere",), "soft acoustic percussion"),
+    (("xilofono",), "bright xylophone accents"),
+    (("risposte brevi", "domande e risposte"), "short vocal call and response"),
     (("electro-pop", "electropop"), "electro-pop"),
     (("dance-pop", "dance pop"), "dance-pop"),
     (
@@ -220,6 +230,7 @@ def build_music_v2_composition_plan(
     # lyrics constraint cannot collapse the result into spoken or a-cappella
     # vocals.
     direction = music_direction.strip()
+    lullaby = any(term in direction.casefold() for term in ("ninna nanna", "lullaby"))
     direction_styles = _provider_direction_styles(direction)
     direction_negative_styles = _provider_direction_negative_styles(direction)
     if direction:
@@ -304,7 +315,16 @@ def build_music_v2_composition_plan(
                 "simple melody for very young children",
             ]
         normalized_name = name.casefold()
+        if "campanello dorato" in direction.casefold():
+            if "final" in normalized_name or "outro" in normalized_name:
+                positive_styles.append("a bright handbell answers the final sung three-note call")
+            elif "ora suona" in " ".join(lines).casefold():
+                positive_styles.append("the first real handbell sound answers the sung dan in the second half")
+            else:
+                positive_styles.append("perform all bell syllables with voices only until the finale")
         if index == 0 or "intro" in normalized_name:
+            if "tre colpi alla porta" in direction.casefold():
+                positive_styles.append("open with three soft rhythmic knocks on wood")
             if direction:
                 positive_styles.append(
                     "opening follows the supplied direction with no generic slow nursery intro"
@@ -317,7 +337,9 @@ def build_music_v2_composition_plan(
                     ]
                 )
         if "ritornello" in normalized_name or "chorus" in normalized_name:
-            if direction:
+            if lullaby:
+                positive_styles.append("soft repeated melody with even dynamics and no sudden changes")
+            elif direction:
                 positive_styles.extend(
                     [
                         "memorable chorus hook",
@@ -344,7 +366,9 @@ def build_music_v2_composition_plan(
                     else "steady ukulele, kick, bass and glockenspiel accompaniment"
                 )
             )
-        if "final" in normalized_name or "outro" in normalized_name:
+        if lullaby and ("final" in normalized_name or "outro" in normalized_name):
+            positive_styles.append("quiet bedtime ending, instruments settling under the final sung line")
+        elif "final" in normalized_name or "outro" in normalized_name:
             positive_styles.extend(
                 [
                     "largest full-band arrangement",

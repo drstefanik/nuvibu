@@ -1,0 +1,26 @@
+<section class="stage panel" id="music-review" aria-label="Musica">
+  <h2>{{ 'Ascolta la canzone' if selected_music else 'Prepara la musica' }}</h2>
+  {% if selected_music %}
+    <audio controls preload="none" src="/assets/{{ selected_music.id }}"></audio>
+    {% if can_regenerate_music and not active_job %}
+      <details class="fold">
+        <summary>Rigenera musica {{ icon('chevron',17) }}</summary>
+        <p>La versione attuale e il suo costo resteranno nel registro. Il nuovo brano sostituirà quello selezionato.</p>
+        <form class="run" action="{{ url }}/music/regenerate" method="post" data-studio>
+          {{ consent(music_regeneration_cost) }}<button class="button" type="submit">Rigenera musica</button>
+        </form>
+      </details>
+    {% endif %}
+  {% elif storyboard_approved %}
+    <p class="intro">Testo e scene approvati. Dopo aver ascoltato la canzone potrai decidere se produrre il video.</p>
+  {% else %}
+    <p class="intro">Prima di creare la musica dovrai approvare il testo e le scene.</p>
+  {% endif %}
+  <div class="music-brief">
+    <strong>{{ icon('music',19) }} {{ episode.theme|replace('_',' ')|capitalize }} · {{ episode.bpm }} BPM</strong>
+    <p>{{ episode.music_direction }}</p>
+  </div>
+  {% if storyboard_approved and not active_job and not has_music and step == 3 %}
+    {{ run('music','Genera musica', music_estimated_cost) }}
+  {% endif %}
+</section>

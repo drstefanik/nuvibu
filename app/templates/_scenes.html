@@ -1,0 +1,62 @@
+<section class="stage panel" id="storyboard-review" aria-label="Scene">
+  {% if has_storyboard %}
+    <h2>{{ 'Scene approvate' if storyboard_approved else 'Rivedi e approva le scene' }}</h2>
+    {% if preflight and not preflight.passed %}
+      <div class="alert" role="alert"><strong>Correggi questi punti prima della musica</strong>
+        <ul>{% for finding in preflight.findings %}<li>{{ finding }}</li>{% endfor %}</ul>
+      </div>
+    {% endif %}
+    {% if storyboard_editable %}
+    <p class="intro">Apri una scena per cambiare l’azione, il verso o la durata. Il totale deve restare di {{ episode.duration_seconds }} secondi.</p>
+    <form class="storyboard-edit-form" action="{{ url }}/storyboard" method="post" data-studio data-editor data-length="{{ episode.duration_seconds }}">
+      <datalist id="lines">{% for line in sung_lines %}<option value="{{ line }}"></option>{% endfor %}</datalist>
+    {% endif %}
+    <div class="storyboard">
+    {% for scene in episode.storyboard_json %}
+      <details class="scene">
+        <summary>
+          <span class="scene-number">{{ "%02d"|format(loop.index) }}</span>
+          <span class="scene-content"><span class="cue">{{ scene.lyric_cue }}</span><span class="direction">{{ scene.action }}</span></span>
+          <small class="timing">{{ scene.start_seconds }}–{{ scene.start_seconds + scene.duration_seconds }} s</small>
+          {{ icon('chevron',16) }}
+        </summary>
+        {% if photos.get(loop.index) %}
+          <img class="story-photo" loading="lazy" src="/assets/{{ photos[loop.index].id }}" alt="{{ scene.action }}">
+        {% endif %}
+        {% if storyboard_editable %}
+        <div class="fields">
+          <input type="hidden" name="scene_index" value="{{ scene.index }}">
+          <label>Durata (s)<input type="number" name="scene_duration_seconds" value="{{ scene.duration_seconds }}" min="4" max="12" required></label>
+          <label>Parola chiave<input type="text" name="scene_word" value="{{ scene.word }}" maxlength="100" required></label>
+          <label class="wide">Verso della canzone<input list="lines" type="text" name="scene_lyric_cue" value="{{ scene.lyric_cue }}" maxlength="300" required></label>
+          <label class="wide">Azione<textarea name="scene_action" rows="3" minlength="3" maxlength="800" required>{{ scene.action }}</textarea></label>
+          <label class="wide">Inquadratura<input type="text" name="scene_shot" value="{{ scene.shot }}" minlength="3" maxlength="300" required></label>
+        </div>
+        {% else %}
+          <p class="muted">{{ scene.word }} · {{ scene.shot }}</p>
+        {% endif %}
+      </details>
+    {% endfor %}
+    </div>
+    {% if storyboard_editable %}
+      <div class="scene-footer">
+        <strong id="total" aria-live="polite">{{ episode.duration_seconds }} s</strong>
+        <div class="actions">
+          <button class="button" type="submit">Salva modifiche</button>
+          <button class="button primary" type="submit" formaction="{{ url }}/storyboard/approve">Salva e approva storyboard {{ icon('right',17) }}</button>
+        </div>
+      </div>
+    </form>
+    {% elif not storyboard_approved and not active_job %}
+      <form action="{{ url }}/storyboard/approve" method="post" data-studio class="actions">
+        <button class="button primary" type="submit">Approva storyboard</button>
+      </form>
+    {% endif %}
+  {% elif lyrics_approved and not active_job %}
+    <h2>Prepara le scene</h2>
+    <p class="intro">Il testo è approvato. Puoi creare gratuitamente lo storyboard.</p>
+    {{ run('storyboard', 'Crea storyboard') }}
+  {% else %}
+    <h2>Scene</h2><p class="intro">Le scene saranno disponibili dopo l’approvazione del testo.</p>
+  {% endif %}
+</section>

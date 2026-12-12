@@ -1,0 +1,116 @@
+<section class="stage panel" id="character-reference" aria-label="Video">
+  <h2>{{ 'Prima di creare il video' if step == 4 else 'Le foto della storia' if episode.photo_story else 'Personaggi e sfondo' }}</h2>
+  {% if selected_music and step == 4 %}
+    <p class="intro">{{ 'Ascolta il brano e controlla le foto in ordine di montaggio.' if episode.photo_story else 'Ascolta il brano e controlla le tre immagini che guideranno Veo.' }}</p>
+    <audio controls preload="metadata" src="/assets/{{ selected_music.id }}"></audio>
+    {% if can_regenerate_music %}<a class="small-link" href="#music-review">Vuoi cambiare musica?</a>{% endif %}
+  {% endif %}
+  {% if episode.photo_story %}
+  <p class="note">Ogni scena mantiene la sua fotografia per la durata scelta. Lo Studio monta le immagini senza inviarle a Veo.</p>
+  <div class="grid references">
+    {% for number, photo in photos|dictsort %}
+    <figure>
+      <a href="/assets/{{ photo.id }}" target="_blank" rel="noopener"><img src="/assets/{{ photo.id }}" loading="lazy" alt="Scena {{ number }}"></a>
+      <figcaption>{{ number }} · {{ (episode.storyboard_json or episode.concept_json.starter_plan)[number - 1].word }}</figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+  {% if not has_reference %}<p role="alert" class="alert">Manca un’immagine. Controlla il pacchetto e importalo di nuovo.</p>{% endif %}
+  {% if step == 4 and not active_job and has_reference %}
+    {{ run('qc', 'Monta la storia', remaining_estimated_cost) }}
+  {% elif step < 4 %}
+    <div class="actions"><a class="button" href="#{{ steps[step-1][0] }}">Torna alla fase corrente {{ icon('right',17) }}</a></div>
+  {% endif %}
+  {% else %}
+  <div class="panel-heading">
+    <h3>In scena</h3>
+    {% if has_reference %}<span class="badge done">3/3 completo</span>{% endif %}
+  </div>
+  <div class="grid references">
+    {% for role in reference_role_order %}
+    {% set asset = reference_assets.get(role) %}
+    <figure>
+      {% if role == 'emma' %}
+      <a href="{{ selected_emma_look.thumbnail_url }}" target="_blank" rel="noopener"><img loading="lazy" src="{{ selected_emma_look.thumbnail_url }}" alt="Reference ufficiale Emma · {{ selected_emma_look.alt_text }}"></a>
+      {% elif asset %}
+      <a href="/assets/{{ asset.id }}" target="_blank" rel="noopener"><img loading="lazy" src="/assets/{{ asset.id }}" alt="Reference {{ reference_role_labels.get(role) }}"></a>
+      {% else %}
+      <div class="placeholder">{{ icon('images',26) }}<small>Da scegliere</small></div>
+      {% endif %}
+      <figcaption>{{ 'Emma' if role == 'emma' else 'Amici' if role == 'friends' else 'Sfondo' }}</figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+  <details class="fold">
+    <summary>Scegli il look di Emma <small>{{ selected_emma_look.display_name }}</small>{{ icon('chevron',16) }}</summary>
+    {% if not reference_pack_mutable %}<p>Il look è bloccato durante la lavorazione e dopo l’avvio del video.</p>{% endif %}
+    <form class="emma-look-form" action="{{ url }}/emma-look" method="post" data-studio>
+      <div class="looks">
+        {% for look in emma_looks %}
+        {% set chosen = look.id == selected_emma_look_id %}
+        <button class="emma-look-choice{% if chosen %} emma-look-choice-selected{% endif %}"
+          type="submit" name="emma_look_id" value="{{ look.id }}" data-emma-look-id="{{ look.id }}"
+          aria-label="Usa il look {{ look.display_name }} per Emma" aria-pressed="{{ 'true' if chosen else 'false' }}"
+          {% if not reference_pack_mutable %}aria-disabled="true" disabled{% endif %}>
+          <img loading="lazy" src="{{ look.thumbnail_url }}" alt="{{ look.alt_text }}">
+          <span>{{ look.display_name }}</span>
+          {% if chosen %}<small>Selezionato</small>{% endif %}
+        </button>
+        {% endfor %}
+      </div>
+    </form>
+  </details>
+  {% if legacy_reference %}
+    <p class="note">Hai già caricato un’immagine. Indica se ritrae gli amici o lo sfondo.</p>
+    <img class="legacy" src="/assets/{{ legacy_reference.id }}" alt="Immagine già caricata">
+  {% endif %}
+  {% if not active_job and reference_pack_mutable %}
+    <details class="fold" {% if not has_reference and not legacy_reference %}open{% endif %}>
+      <summary>Amici e sfondi pronti {{ icon('chevron',16) }}</summary>
+      <div class="grid preset-grid" aria-label="Reference pack precaricati">
+        {% for preset in reference_presets %}
+        {% set recommended = preset.id == recommended_reference_preset_id %}
+        {% set chosen = preset.id == selected_reference_preset_id %}
+        <form class="reference-preset-card{% if recommended %} reference-preset-recommended{% endif %}{% if chosen %} reference-preset-selected{% endif %}" action="{{ url }}/reference-preset" method="post" data-studio>
+          <input type="hidden" name="emma_look_id" value="{{ selected_emma_look_id }}">
+          <input type="hidden" name="reference_preset_id" value="{{ preset.id }}">
+          <strong>{{ preset.display_name }}</strong>
+          <img loading="lazy" src="{{ preset.image_url('friends') }}" alt="Amici · {{ preset.display_name }}">
+          <img loading="lazy" src="{{ preset.image_url('world') }}" alt="Sfondo · {{ preset.display_name }}">
+          {% if chosen %}<span class="badge done">in uso</span>{% elif recommended %}<span class="badge">consigliato</span>{% endif %}
+          <button type="submit" class="button">{{ 'Ripristina' if chosen else 'Scegli' }}</button>
+        </form>
+        {% endfor %}
+      </div>
+    </details>
+    <details class="fold" {% if legacy_reference %}open{% endif %}>
+      <summary>Carica le tue immagini {{ icon('chevron',16) }}</summary>
+      <form class="upload" action="{{ url }}/reference" method="post" enctype="multipart/form-data" data-studio>
+        <input type="hidden" name="emma_look_id" value="{{ selected_emma_look_id }}">
+        {% if legacy_reference %}
+        <label>L’immagine già caricata mostra
+          <select name="existing_role" required><option value="">Scegli</option><option value="friends">Gli amici</option><option value="world">Lo sfondo</option></select>
+        </label>
+        {% endif %}
+        <p class="muted">Usa immagini PNG, JPEG o WebP in formato 16:9. Includi solo gli amici nella prima e lo sfondo vuoto nella seconda.</p>
+        {% for role in ['friends','world'] %}
+          <label>{{ 'Amici' if role == 'friends' else 'Sfondo' }}
+            <input type="file" name="{{ role }}_file" accept="image/png,image/jpeg,image/webp" {% if not legacy_reference and not reference_assets.get(role) %}required{% endif %}>
+          </label>
+        {% endfor %}
+        <button class="button" type="submit">Salva le immagini</button>
+      </form>
+    </details>
+  {% endif %}
+  {% if step == 4 and not active_job %}
+    {% if has_reference %}
+      <p class="note">{{ episode.storyboard_json|length }} scene · Video completo, Short e quattro copertine. Il look resta fisso dall’avvio del video.</p>
+      {{ run('qc', 'Genera video', remaining_estimated_cost) }}
+    {% else %}
+      <p class="note">Scegli gli amici e lo sfondo per continuare.</p>
+    {% endif %}
+  {% elif step < 4 %}
+    <div class="actions"><a class="button" href="#{{ steps[step-1][0] }}">Torna alla fase corrente {{ icon('right',17) }}</a></div>
+  {% endif %}
+  {% endif %}
+</section>

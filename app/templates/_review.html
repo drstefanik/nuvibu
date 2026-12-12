@@ -1,0 +1,87 @@
+<section class="stage panel" id="final-review" aria-label="Revisione">
+  {% if main_render %}
+  <div class="panel-heading">
+    <h2>Video completo</h2>
+    <a class="button" href="/assets/{{ main_render.id }}?download=true">{{ icon('download',17) }} Scarica video completo</a>
+  </div>
+  <div class="player" aria-label="VIDEO PRINCIPALE UNITO">
+    <video controls playsinline preload="metadata"{% if thumbnail %} poster="/assets/{{ thumbnail.id }}"{% endif %}>
+      <source src="/assets/{{ main_render.id }}" type="video/mp4">
+    </video>
+  </div>
+  {% else %}<h2>File finali</h2>{% endif %}
+
+  {% if short_render %}
+  <details class="fold"><summary>{{ icon('video',18) }} Short verticale {{ icon('chevron',17) }}</summary>
+    <video class="short" controls playsinline preload="metadata">
+      <source src="/assets/{{ short_render.id }}" type="video/mp4">
+    </video>
+    <a class="button" href="/assets/{{ short_render.id }}?download=true">{{ icon('download',17) }} Scarica Short</a>
+  </details>
+  {% endif %}
+
+  {% if thumbnail or thumbnail_candidates %}
+  <div id="thumbnail-choice">
+    <div class="panel-heading">
+      <h3>{{ 'Scegli fra 4 fotogrammi reali' if thumbnail_candidates|length == 4 else 'Copertina' }}</h3>
+      {% if thumbnail %}<a class="small-link" href="/assets/{{ thumbnail.id }}?download=true">{{ icon('download',16) }} Scarica copertina</a>{% endif %}
+    </div>
+    {% if thumbnail_candidates|length > 1 %}
+    <div class="thumbnails">
+      {% for candidate in thumbnail_candidates %}
+      <form class="thumbnail-choice{% if candidate.selected %} thumbnail-choice-selected{% endif %}" action="{{ url }}/thumbnail/{{ candidate.id }}/select" method="post" data-studio>
+        <button type="submit" {% if candidate.selected or active_job %}disabled{% endif %}>
+          <img loading="lazy" src="/assets/{{ candidate.id }}" alt="Copertina {{ loop.index }}">
+          <span>{{ 'Selezionata' if candidate.selected else 'Scegli questa' }}</span>
+        </button>
+      </form>
+      {% endfor %}
+    </div>
+    {% else %}<img class="legacy" src="/assets/{{ thumbnail.id }}" alt="Copertina selezionata">{% endif %}
+  </div>
+  {% endif %}
+  {% if render_rebuild_available and not active_job %}
+    <details class="fold" {% if render_rebuild_recommended or not has_qc or not episode.qc_json.passed %}open{% endif %}>
+      <summary>Rifai solo il montaggio {{ icon('chevron',17) }}</summary>
+      <p>Riusa la musica e le scene salvate senza consumare crediti.</p>
+      <form action="{{ url }}/render/rebuild" method="post" data-studio class="actions">
+        <button class="button" type="submit">Ricostruisci video e 4 copertine • $0</button>
+      </form>
+    </details>
+  {% elif render_rebuild_recommended and not active_job %}
+    <p class="alert" role="alert">Il pacchetto è incompleto. Controlla i file salvati nei dettagli tecnici.</p>
+  {% endif %}
+
+  {% if has_qc %}
+  <div id="quality-gate" class="{{ 'note' if episode.qc_json.passed else 'alert' }}">
+    <strong>Controllo qualità · {{ episode.qc_json.get('score',0) }}/100</strong>
+    {% if episode.qc_json.manual_override %}<p>Eccezione editoriale accettata. Il punteggio automatico rimane invariato.</p>{% endif %}
+    {% if episode.qc_json.findings %}<ul>{% for finding in episode.qc_json.findings %}<li>{{ finding }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  {% if qc_override_available and not active_job %}
+    <form action="{{ url }}/qc/override" method="post" data-studio>
+      <label class="check"><input type="checkbox" name="accept_findings" value="true" required>Ho verificato video, testo e rilievi editoriali.</label>
+      <button class="button" type="submit">Accetta eccezione editoriale</button>
+    </form>
+  {% endif %}
+  {% if not active_job and not render_rebuild_recommended and episode.qc_json.passed %}
+    {% if not approved %}
+      <form action="{{ url }}/approve" method="post" data-studio>
+        <label class="check"><input type="checkbox" required autocomplete="off">Ho guardato il video e lo Short e controllato audio e copertina.</label>
+        <div class="actions"><button class="button positive" type="submit">{{ icon('check') }} Approva l’episodio</button></div>
+      </form>
+    {% else %}
+      <span class="badge done">{{ icon('check',16) }} {{ 'Approvato' if episode.status.value == 'approved' else 'Caricato su YouTube' }}</span>
+      {% if settings.youtube_enabled and episode.status.value == 'approved' %}
+      <form action="{{ url }}/youtube" method="post" class="actions" data-studio>
+        <button class="button primary" type="submit">Carica su YouTube in privato</button>
+      </form>
+      {% elif settings.youtube_enabled and episode.publish_records %}
+      <form action="{{ url }}/analytics/sync" method="post" class="actions" data-studio>
+        <button class="button" type="submit">Aggiorna statistiche</button>
+      </form>
+      {% endif %}
+    {% endif %}
+  {% endif %}
+  {% endif %}
+</section>

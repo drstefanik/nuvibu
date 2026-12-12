@@ -1,36 +1,68 @@
 {% extends "base.html" %}
-{% block title %}Nuvibù Studio{% endblock %}
 {% block content %}
-<section class="hero">
-  <div class="hero-copy">
-    <p class="eyebrow">NUVIBÙ • EMMA &amp; FRIENDS</p>
-    <h1>Emma in ogni canzone.<br>Un mondo di amici.</h1>
-    <p>Da un brief a canzone, storyboard, scene 3D, video 16:9, Short, thumbnail, controllo qualità e upload privato. Emma è la protagonista fissa; la nuvola e il cast dell’episodio sono i suoi compagni d’avventura.</p>
-    <a class="button button-primary" href="/episodes/new">Crea il prossimo episodio</a>
-  </div>
-  <div class="hero-visual"><img src="/static/nuvibu-avatar.png" alt="Emma e la nuvola di Nuvibù"></div>
-</section>
-<section class="stats">
-  <article><strong>{{ stats.episodes }}</strong><span>Episodi</span></article>
-  <article><strong>{{ stats.ready }}</strong><span>Pronti per revisione</span></article>
-  <article><strong>{{ stats.published }}</strong><span>Pubblicati</span></article>
-  <article><strong>{{ "{:,}".format(stats.views).replace(',', '.') }}</strong><span>Visualizzazioni tracciate</span></article>
-</section>
-<div class="section-heading"><div><p class="eyebrow">PRODUZIONE</p><h2>Episodi</h2></div><a class="button" href="/growth">Apri Growth Lab</a></div>
+{% include "_composer.html" %}
+<details class="fold">
+  <summary>{{ icon('images',18) }} Importa un episodio {{ icon('chevron',16) }}</summary>
+  <form class="actions" action="/episodes/import" method="post" enctype="multipart/form-data" data-studio>
+    <label>Pacchetto Nuvibù · ZIP fino a 30 MB
+      <input type="file" name="package" accept=".zip,application/zip" required>
+    </label>
+    <button class="button" type="submit">Importa bozza</button>
+  </form>
+  <p class="note">Il pacchetto del cartone prepara testo, scene, personaggi e sfondo per Veo. I vecchi pacchetti fotografici restano montaggi di immagini. L’importazione è gratuita.</p>
+</details>
+
 {% if episodes %}
-<section class="episode-grid">
-{% for episode in episodes %}
-  <a class="episode-card" href="/episodes/{{ episode.id }}">
-    <div class="episode-art theme-{{ loop.index0 % 4 }}"><img src="/static/nuvibu-avatar.png" alt=""></div>
-    <div class="episode-body">
-      <div class="row"><span class="status status-{{ episode.status.value }}">{{ episode.status.value.replace('_',' ') }}</span><small>{{ episode.duration_seconds }} sec</small></div>
-      <h3>{{ episode.title }}</h3><p>{{ episode.hook }}</p>
-      <div class="tags"><span>{{ episode.theme }}</span><span>{{ episode.age_min_months }}–{{ episode.age_max_months }} mesi</span><span>{{ episode.bpm }} BPM</span></div>
+{% set phases = {
+  'draft': ('Bozza','draft'), 'lyrics_ready': ('Testo','draft'),
+  'storyboard_ready': ('Scene','draft'), 'music_ready': ('Musica pronta','progress'),
+  'scenes_ready': ('Scene pronte','progress'), 'render_ready': ('Montaggio','progress'),
+  'qc_review': ('Da rivedere','review'), 'approved': ('Approvato','done'),
+  'scheduled': ('YouTube privato','done'), 'published': ('Pubblicato','done'),
+  'failed': ('Da verificare','error')
+} %}
+<section aria-labelledby="episodes-title" class="shelf">
+  <div class="section-heading">
+    <h2 id="episodes-title">I tuoi episodi <span id="results" aria-live="polite">{{ episodes|length }}</span></h2>
+    <div class="filters">
+      <label class="search">{{ icon('search',18) }}<input type="search" placeholder="Cerca episodio" aria-label="Cerca episodio" id="search"></label>
+      <label class="picker">{{ icon('filter',17) }}<select id="filter" aria-label="Filtra per stato">
+        <option value="">Tutti gli stati</option><option value="draft">Bozze</option><option value="progress">In lavorazione</option>
+        <option value="review">Da rivedere</option><option value="done">Completati</option><option value="error">Da verificare</option>
+      </select>{{ icon('chevron',14) }}</label>
     </div>
-  </a>
-{% endfor %}
+  </div>
+  <div class="grid episodes">
+    {% for episode in episodes %}
+    {% set status, group = ('In lavorazione','progress') if episode.id in busy else phases[episode.status.value] %}
+    {% set cover = covers.get(episode.id) %}
+    <a class="episode-card" href="/episodes/{{ episode.id }}" data-group="{{ group }}" data-search="{{ episode.title }} {{ episode.theme }} {{ episode.hook }}">
+      <div class="card-art">
+        <img loading="lazy" src="{{ '/assets/' ~ cover if cover else '/static/nuvibu-avatar.png' }}" alt="" {% if cover %}data-fallback{% endif %}>
+        <span class="time">{{ duration(episode.duration_seconds) }}</span>
+      </div>
+      <div class="card-info">
+        <div class="card-line"><span class="badge {{ group }}"><i></i>{{ status }}</span><small>{{ episode.updated_at.strftime('%d/%m/%Y') }}</small></div>
+        <h3>{{ episode.title }}</h3>
+        <div class="card-line"><p>{{ episode.theme|replace('_',' ')|capitalize }} · {{ episode.language|upper }}</p>{{ icon('right',18) }}</div>
+      </div>
+    </a>
+    {% endfor %}
+  </div>
+  <div id="no-results" class="panel empty" hidden><h3>Nessun episodio trovato</h3><button type="button" class="button" id="reset">Azzera filtri</button></div>
 </section>
 {% else %}
-<section class="empty-state"><img class="empty-avatar" src="/static/nuvibu-avatar.png" alt="Emma e i suoi amici"><h3>Nessun episodio</h3><p>Crea la prossima avventura di Emma, approva testo e storyboard, poi avvia il render soltanto dopo aver controllato la stima di costo.</p><a class="button button-primary" href="/episodes/new">Crea il pilota</a></section>
+<section class="shelf">
+  <div class="section-heading"><h2>Parti da una storia</h2><span class="muted">Ogni storia include i personaggi e lo sfondo.</span></div>
+  <div class="grid examples">
+    {% for key, starter in starters.items() %}
+    <a class="example" data-use="{{ key }}" href="/episodes/new?starter={{ key }}">
+      <img loading="lazy" src="{{ presets[key].image_url('world') }}" alt="">
+      <div><h3>{{ starter.title }}{{ icon('right',18) }}</h3><p>{{ starter.idea }}</p></div>
+    </a>
+    {% endfor %}
+  </div>
+  <p class="empty-note">I tuoi episodi appariranno qui. <a href="/episodes/new">Crea il pilota</a></p>
+</section>
 {% endif %}
 {% endblock %}

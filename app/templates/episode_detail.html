@@ -1,757 +1,149 @@
 {% extends "base.html" %}
-{% block title %}{{ episode.title }}{% endblock %}
+{% block title %}{{ episode.title }} · Nuvibù Studio{% endblock %}
 {% block content %}
-{% set editorial = episode.concept_json.get('editorial_generation', {}) %}
-<a class="backlink" href="/">← Tutti gli episodi</a>
+{% set url = '/episodes/' ~ episode.id %}
+{% set approved = episode.status.value in ['approved', 'scheduled', 'published'] %}
+{% set step = 5 if has_qc or main_render or render_rebuild_available or approved else
+              1 if not lyrics_approved else 2 if not storyboard_approved else 3 if not has_music else 4 %}
+{% set steps = [('lyrics-review','Testo'),('storyboard-review','Scene'),('music-review','Musica'),('character-reference','Video'),('final-review','Revisione')] %}
+{% set job_names = {'lyrics':'Scrittura del testo','storyboard':'Preparazione delle scene','music':'Creazione della musica','scenes':'Generazione delle scene','render':'Montaggio','qc':'Controllo finale'} %}
+{% set live = settings.provider_mode == 'live' %}
+{% set preflight = editorial_preflight.get('result', {}) if editorial_preflight else {} %}
 
-<section class="detail-heading">
-  <div>
-    <p class="eyebrow">{{ episode.theme|upper }}</p>
-    <h1>{{ episode.title }}</h1>
-    <p>{{ episode.hook }}</p>
-  </div>
-  <div class="status-panel">
-    <span class="status status-{{ episode.status.value }}">{{ episode.status.value.replace('_',' ') }}</span>
-    <strong>${{ "%.2f"|format(episode.actual_cost_usd) }}</strong>
-    <small>costo registrato • stima completa ${{ "%.2f"|format(estimated_cost) }}</small>
-  </div>
-</section>
+{% macro consent(cost, retry=false) %}
+  {% if live and not (episode.photo_story and cost == 0) %}
+    <label class="check"><input type="checkbox" name="confirm_cost" value="true" required autocomplete="off">
+      <span>Confermo {{ 'la ripresa e ' if retry }}la spesa stimata di <strong>${{ "%.2f"|format(cost) }}</strong>.</span>
+    </label>
+  {% else %}
+    <input type="hidden" name="confirm_cost" value="true">
+    <small>{{ 'Montaggio senza generazione video' if live else 'Prova locale senza costi' }}</small>
+  {% endif %}
+{% endmacro %}
 
-<section class="stage-card" aria-labelledby="next-stage-title">
-  {% if active_job %}
-  {% set active_step = active_job.payload_json.get('through_step', active_job.job_type) %}
-  <div class="stage-copy">
-    <p class="eyebrow">PRODUZIONE BLOCCATA</p>
-    <h2 id="next-stage-title">Una fase è già in lavorazione</h2>
-    <p>
-      Fase richiesta:
-      <strong>{{ active_step.replace('_', ' ') }}</strong>.
-      Attendi la conclusione prima di avviare o approvare altro.
-    </p>
+{% macro run(step_name, label, cost=none) %}
+  <form action="{{ url }}/run" method="post" class="run" data-studio>
+    <input type="hidden" name="through_step" value="{{ step_name }}">
+    {% if cost != none %}{{ consent(cost) }}{% endif %}
+    <button class="button primary" type="submit">{{ label }} {{ icon('right',18) }}</button>
+  </form>
+{% endmacro %}
+
+<a class="backlink" href="/">{{ icon('back',16) }} I tuoi episodi</a>
+<h1>{{ episode.title }}</h1>
+<nav class="steps" aria-label="Fasi dell’episodio" data-current="{{ steps[step-1][0] }}">
+  {% for key, name in steps %}
+  {% set reached = loop.index <= step or (loop.index == 2 and has_storyboard) or (loop.index == 3 and selected_music) %}
+    <a {% if reached %}href="#{{ key }}"{% else %}aria-disabled="true"{% endif %}
+       {% if loop.index == step %}aria-current="step"{% elif loop.index < step %}class="completed"{% endif %}>
+      <span>{{ icon('check',16) if loop.index < step else loop.index }}</span>{{ name }}
+    </a>
+  {% endfor %}
+</nav>
+{% if active_job %}
+  {% set phase = active_job.payload_json.get('through_step', active_job.job_type) %}
+  {% set rebuilding = active_job.payload_json.get('rebuild_render') %}
+  <section class="panel job" {% if not active_job_retryable %}data-job="{{ active_job.id }}"{% endif %}>
+    <h3>{{ 'Montaggio' if rebuilding else job_names.get(phase,'Produzione') }}</h3>
     {% if active_job.error_text %}
-    <p class="inline-error" role="alert">{{ active_job.error_text }}</p>
-    {% if not active_job_retryable %}
-    <p class="muted">Per evitare un doppio avvio, attendi qualche minuto e poi aggiorna lo stato.</p>
+      <p role="alert">La lavorazione non è ancora partita. <a href="#records">Vedi il motivo</a></p>
     {% endif %}
-    {% endif %}
-  </div>
-  {% if active_job_retryable %}
-  {% if active_job.payload_json.get('rebuild_render') %}
-  <form class="stage-actions" action="/episodes/{{ episode.id }}/render/rebuild" method="post">
-    <button class="button button-primary" type="submit">Riprova ricostruzione gratuita</button>
-  </form>
-  {% else %}
-  <form class="stage-actions paid-stage" action="/episodes/{{ episode.id }}/run" method="post">
-    <input type="hidden" name="through_step" value="{{ active_step }}">
-    <input type="hidden" name="queued" value="true">
-    {% if active_step in ['music', 'scenes', 'render', 'qc'] %}
-    <label class="confirm-check">
-      <input type="checkbox" name="confirm_cost" value="true" required>
-      <span>Confermo la ripresa della fase e dell’eventuale costo residuo</span>
-    </label>
-    {% endif %}
-    <button class="button button-primary" type="submit">
-      {{ 'Riprova avvio worker' if active_job.status.value == 'pending' else 'Riprendi in sicurezza' }}
-    </button>
-  </form>
-  {% endif %}
-  {% else %}
-  <div class="stage-actions" role="status" aria-live="polite">
-    <span class="status status-{{ active_job.status.value }}">{{ active_job.status.value }}</span>
-    <a class="button" href="/episodes/{{ episode.id }}">Aggiorna stato</a>
-  </div>
-  {% endif %}
-
-  {% elif not has_lyrics %}
-  <div class="stage-copy">
-    <p class="eyebrow">FASE 1 • GRATUITA</p>
-    <h2 id="next-stage-title">Genera il testo</h2>
-    <p>La prima bozza non usa provider a pagamento. Potrai modificarla e dovrai approvarla prima di proseguire.</p>
-  </div>
-  <form class="stage-actions" action="/episodes/{{ episode.id }}/run" method="post">
-    <input type="hidden" name="through_step" value="lyrics">
-    <input type="hidden" name="queued" value="true">
-    <button class="button button-primary" type="submit">Genera testo • $0</button>
-  </form>
-
-  {% elif not lyrics_approved %}
-  <div class="stage-copy">
-    <p class="eyebrow">FASE 1 • REVISIONE</p>
-    <h2 id="next-stage-title">Rivedi e approva il testo</h2>
-    <p>Controlla ogni parola. Salva eventuali correzioni prima di dare l’approvazione editoriale.</p>
-  </div>
-  <div class="stage-actions">
-    <a class="button button-primary" href="#lyrics-review">Vai al testo</a>
-  </div>
-
-  {% elif not has_storyboard %}
-  <div class="stage-copy">
-    <p class="eyebrow">FASE 2 • GRATUITA</p>
-    <h2 id="next-stage-title">Crea lo storyboard</h2>
-    <p>Trasforma il testo approvato in scene da revisionare. Questa fase non genera musica o video e non usa crediti.</p>
-  </div>
-  <form class="stage-actions" action="/episodes/{{ episode.id }}/run" method="post">
-    <input type="hidden" name="through_step" value="storyboard">
-    <input type="hidden" name="queued" value="true">
-    <button class="button button-primary" type="submit">Crea storyboard • $0</button>
-  </form>
-
-  {% elif not storyboard_approved %}
-  <div class="stage-copy">
-    <p class="eyebrow">FASE 2 • REVISIONE</p>
-    <h2 id="next-stage-title">Rivedi e approva le scene</h2>
-    <p>Controlla azioni, ritmo e continuità. Nessun provider a pagamento partirà prima della tua approvazione.</p>
-  </div>
-  <div class="stage-actions">
-    <a class="button button-primary" href="#storyboard-review">Vai allo storyboard</a>
-  </div>
-
-  {% elif not has_music %}
-  <div class="stage-copy">
-    <p class="eyebrow">FASE 3 • COSTO REALE</p>
-    <h2 id="next-stage-title">Genera la musica</h2>
-    <p>Testo e storyboard sono approvati. ElevenLabs creerà una sola variante musicale.</p>
-  </div>
-  <form class="stage-actions paid-stage" action="/episodes/{{ episode.id }}/run" method="post">
-    <input type="hidden" name="through_step" value="music">
-    <input type="hidden" name="queued" value="true">
-    <label class="confirm-check">
-      <input type="checkbox" name="confirm_cost" value="true" required>
-      <span>Confermo il costo stimato di <strong>${{ "%.2f"|format(music_estimated_cost) }}</strong></span>
-    </label>
-    <button class="button button-primary" type="submit">Genera musica</button>
-  </form>
-
-  {% elif not has_reference %}
-  <div class="stage-copy">
-    <p class="eyebrow">FASE 4 • CONTROLLO VISIVO</p>
-    <h2 id="next-stage-title">Completa le reference dell’episodio</h2>
-    <p>Emma è già bloccata come protagonista ufficiale. Carica soltanto i suoi amici e il mondo dell’episodio.</p>
-  </div>
-  <div class="stage-actions">
-    <a class="button button-primary" href="#character-reference">Carica reference pack</a>
-  </div>
-
-  {% elif render_rebuild_recommended and render_rebuild_available %}
-  <div class="stage-copy">
-    <p class="eyebrow">RIPARAZIONE GRATUITA</p>
-    <h2 id="next-stage-title">Ricostruisci video e copertina</h2>
-    <p>Le scene e la musica sono già pronte. Il sistema rifarà soltanto MP4, Short, copertina e QC, senza nuove chiamate a pagamento.</p>
-  </div>
-  <form class="stage-actions" action="/episodes/{{ episode.id }}/render/rebuild" method="post">
-    <button class="button button-primary" type="submit">Ricostruisci • $0</button>
-  </form>
-
-  {% elif has_qc and not episode.qc_json.get('passed') %}
-  <div class="stage-copy">
-    <p class="eyebrow">PRODUZIONE ARRESTATA</p>
-    <h2 id="next-stage-title">Il QC richiede revisione manuale</h2>
-    <p>Scene e musica già pagate restano intatte. Puoi ricostruire gratuitamente i file finali; se i soli rilievi rimasti sono editoriali, puoi accettarli esplicitamente senza falsificare il punteggio automatico.</p>
-  </div>
-  <div class="stage-actions">
-    <a class="button" href="#quality-gate">Vedi rilievi QC</a>
-    {% if render_rebuild_available %}
-    <form action="/episodes/{{ episode.id }}/render/rebuild" method="post">
-      <button class="button button-primary" type="submit">Ricostruisci video e 4 copertine • $0</button>
-    </form>
-    {% endif %}
-    {% if qc_override_available %}
-    <form class="qc-override-form" action="/episodes/{{ episode.id }}/qc/override" method="post">
-      <label class="confirm-check">
-        <input type="checkbox" name="accept_findings" value="true" required>
-        <span>Ho verificato video, testo e rilievi editoriali</span>
-      </label>
-      <button class="button button-success" type="submit">Accetta eccezione editoriale</button>
-    </form>
-    {% endif %}
-  </div>
-
-  {% elif not has_qc %}
-  <div class="stage-copy">
-    <p class="eyebrow">FASE 5 • COSTO REALE</p>
-    <h2 id="next-stage-title">Render finale e controllo qualità</h2>
-    <p>Veo genererà le scene approvate; il worker assemblerà video, Short, thumbnail e report QC.</p>
-  </div>
-  <form class="stage-actions paid-stage" action="/episodes/{{ episode.id }}/run" method="post">
-    <input type="hidden" name="through_step" value="qc">
-    <input type="hidden" name="queued" value="true">
-    <label class="confirm-check">
-      <input type="checkbox" name="confirm_cost" value="true" required>
-      <span>Confermo il costo residuo stimato di <strong>${{ "%.2f"|format(remaining_estimated_cost) }}</strong></span>
-    </label>
-    <button class="button button-primary" type="submit">Avvia render + QC</button>
-  </form>
-
-  {% elif episode.status.value not in ['approved', 'scheduled', 'published'] %}
-  <div class="stage-copy">
-    <p class="eyebrow">FASE 6 • REVISIONE UMANA</p>
-    <h2 id="next-stage-title">Approva il pacchetto finale</h2>
-    <p>Guarda integralmente video e Short, ascolta l’audio e controlla thumbnail e report prima dell’approvazione.</p>
-  </div>
-  <form class="stage-actions" action="/episodes/{{ episode.id }}/approve" method="post">
-    <button class="button button-success" type="submit">Approva finale</button>
-  </form>
-
-  {% else %}
-  <div class="stage-copy">
-    <p class="eyebrow">PRODUZIONE COMPLETATA</p>
-    <h2 id="next-stage-title">Episodio approvato</h2>
-    <p>Il pacchetto ha superato il QC ed è stato approvato manualmente.</p>
-  </div>
-  <div class="stage-actions">
-    <span class="status status-approved">approvato</span>
-  </div>
-  {% endif %}
-</section>
-
-{% if settings.app_env == 'production' %}
-<div class="notice production-notice">
-  <strong>Produzione controllata:</strong> ogni fase parte separatamente. Musica e video richiedono una conferma esplicita del costo e non sono disponibili durante un job attivo.
-</div>
-{% endif %}
-
-{% if selected_music %}
-<section class="panel music-review-panel" aria-labelledby="music-review-title">
-  <div class="panel-title">
-    <div>
-      <p class="eyebrow">MUSICA</p>
-      <h2 id="music-review-title">Traccia corrente</h2>
-    </div>
-    <span class="status status-approved">pronta</span>
-  </div>
-  <p class="muted">Ascolta integralmente la traccia prima di autorizzare il video.</p>
-  <audio class="music-player" controls preload="metadata" src="/assets/{{ selected_music.id }}"></audio>
-
-  {% if can_regenerate_music %}
-  <form class="music-regeneration paid-stage" action="/episodes/{{ episode.id }}/music/regenerate" method="post">
-    <div>
-      <strong>La musica non ti convince?</strong>
-      <p>La versione attuale e il suo costo resteranno nel registro. Testo, storyboard e reference non cambieranno.</p>
-    </div>
-    <label class="confirm-check">
-      <input type="checkbox" name="confirm_cost" value="true" required>
-      <span>Confermo una nuova generazione, costo stimato <strong>${{ "%.2f"|format(music_regeneration_cost) }}</strong></span>
-    </label>
-    <button class="button button-primary" type="submit">Rigenera musica</button>
-  </form>
-  {% elif active_job %}
-  <p class="locked-note">La rigenerazione resta bloccata finché il worker attivo non termina.</p>
-  {% else %}
-  <p class="locked-note">La musica non può più essere sostituita dopo l’avvio della produzione video.</p>
-  {% endif %}
-</section>
-{% endif %}
-
-{% if settings.youtube_enabled and episode.status.value in ['approved', 'scheduled', 'published'] %}
-<section class="secondary-actions" aria-label="Azioni YouTube">
-  {% if episode.status.value == 'approved' %}
-  <form action="/episodes/{{ episode.id }}/youtube" method="post">
-    <button class="button button-success" type="submit">Carica privato su YouTube</button>
-  </form>
-  {% endif %}
-  {% if episode.publish_records %}
-  <form action="/episodes/{{ episode.id }}/analytics/sync" method="post">
-    <button class="button" type="submit">Sincronizza Analytics</button>
-  </form>
-  {% endif %}
-</section>
-{% endif %}
-
-{% if jobs %}
-<section class="panel">
-  <div class="panel-title">
-    <div>
-      <p class="eyebrow">WORKER</p>
-      <h2>Stato produzione</h2>
-    </div>
-  </div>
-  <div class="job-table-wrap" tabindex="0" aria-label="Ultime esecuzioni della pipeline">
-    <table class="job-table">
-      <caption class="sr-only">Ultime esecuzioni della pipeline</caption>
-      <thead>
-        <tr>
-          <th scope="col">Stato</th>
-          <th scope="col">Fase richiesta</th>
-          <th scope="col">Tentativo</th>
-          <th scope="col">Avvio</th>
-          <th scope="col">Esito</th>
-          <th scope="col">Dettagli</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for job in jobs %}
-        <tr>
-          <td><span class="status status-{{ job.status.value }}">{{ job.status.value }}</span></td>
-          <td>
-            <strong>{{ job.payload_json.get('through_step', job.job_type).replace('_', ' ') }}</strong>
-            <small>{{ job.job_type }}</small>
-          </td>
-          <td>#{{ job.attempt }}</td>
-          <td>{{ job.started_at or 'in attesa' }}</td>
-          <td class="{{ 'job-error' if job.error_text else '' }}">
-            {% if job.error_text %}
-              {{ job.error_text }}
-            {% elif job.result_json.get('completed_step') %}
-              completata: {{ job.result_json.get('completed_step').replace('_', ' ') }}
-            {% else %}
-              —
-            {% endif %}
-          </td>
-          <td><a href="/api/jobs/{{ job.id }}">JSON</a></td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</section>
-{% endif %}
-
-<section class="detail-grid">
-  <article class="panel">
-    <div class="panel-title">
-      <div>
-        <p class="eyebrow">SPECIFICHE</p>
-        <h2>Brief</h2>
-      </div>
-    </div>
-    <dl class="specs">
-      <div><dt>Target</dt><dd>{{ episode.age_min_months }}–{{ episode.age_max_months }} mesi</dd></div>
-      <div><dt>Durata</dt><dd>{{ episode.duration_seconds }} secondi</dd></div>
-      <div><dt>Tempo</dt><dd>{{ episode.bpm }} BPM</dd></div>
-      <div><dt>Lingua</dt><dd>{{ episode.language|upper }}</dd></div>
-      {% if editorial %}
-      <div><dt>Format reale</dt><dd>{{ editorial.get('format_label', episode.theme) }}</dd></div>
-      <div><dt>Archetipo scelto</dt><dd>{{ editorial.get('archetype_label', '—') }}</dd></div>
-      {% endif %}
-    </dl>
-    <div class="tags top-gap">
-      {% for word in episode.target_words %}<span>{{ word }}</span>{% endfor %}
-    </div>
-    <div class="notice top-gap">
-      <strong>Direzione musicale e vocale</strong>
-      <p>{{ episode.music_direction }}</p>
-    </div>
-    {% if editorial.get('candidates') %}
-    <div class="top-gap">
-      <p class="muted"><strong>Selezione interna:</strong> quattro concept confrontati per originalità, cantabilità, energia e coerenza.</p>
-      <div class="tags">
-        {% for candidate in editorial.get('candidates', []) %}
-        <span>{{ candidate.get('archetype_label') }} • {{ candidate.get('scores', {}).get('total', 0) }}/100{% if candidate.get('rejected') %} • scartato{% endif %}</span>
-        {% endfor %}
-      </div>
-    </div>
-    {% endif %}
-  </article>
-
-  <article class="panel" id="quality-gate">
-    <div class="panel-title">
-      <div>
-        <p class="eyebrow">QUALITY GATE</p>
-        <h2>Controllo automatico</h2>
-      </div>
-    </div>
-    {% set qc_display = episode.qc_json if episode.qc_json else (editorial_preflight.get('result', {}) if editorial_preflight else {}) %}
-    {% if qc_display %}
-    <div class="qc-score {{ 'qc-pass' if qc_display.get('passed') else 'qc-fail' }}">
-      <strong>{{ qc_display.get('score',0) }}</strong><span>/100</span>
-    </div>
-    {% if episode.qc_json.get('manual_override') %}
-    <p class="notice"><strong>Eccezione editoriale accettata manualmente.</strong> Il punteggio automatico originale resta visibile; nessun controllo tecnico o di sicurezza è stato ignorato.</p>
-    {% endif %}
-    {% if qc_display.get('findings') %}
-    <ul class="findings">
-      {% for finding in qc_display.get('findings') %}<li>{{ finding }}</li>{% endfor %}
-    </ul>
-    {% else %}
-    <p class="good">Nessun rilievo strutturale. Serve comunque revisione editoriale umana.</p>
-    {% endif %}
-    {% if not episode.qc_json %}
-    <p class="muted"><strong>Controllo preliminare:</strong> eseguito prima di musica e video, così un difetto editoriale non può consumare crediti.</p>
-    {% endif %}
-    {% else %}
-    <p class="muted">Il QC sarà disponibile soltanto dopo le approvazioni editoriali e il render.</p>
-    {% endif %}
-  </article>
-</section>
-
-<section class="panel" id="character-reference">
-  <div class="panel-title">
-    <div>
-      <p class="eyebrow">COERENZA VISIVA</p>
-      <h2>Reference pack</h2>
-    </div>
-    {% if has_reference %}<span class="status status-approved">3/3 completo</span>{% else %}<span class="status">{{ 1 + (1 if reference_assets.get('friends') else 0) + (1 if reference_assets.get('world') else 0) }}/3</span>{% endif %}
-  </div>
-  <p class="muted">Veo riceverà sempre, nello stesso ordine, Emma, gli amici selezionati e il mondo dell’episodio. Emma resta la protagonista di ogni scena; la nuvola e gli altri personaggi sono i suoi compagni.</p>
-  {% if reference_error %}
-  <p class="inline-error reference-error" role="alert">{{ reference_error }}</p>
-  {% endif %}
-
-  <form class="emma-look-form" action="/episodes/{{ episode.id }}/emma-look" method="post">
-    <fieldset>
-      <legend>Scegli il look di Emma</legend>
-      <p>Scegli una delle diciannove reference ufficiali. Il look selezionato verrà usato in tutte le scene dell’episodio.</p>
-      <div class="emma-look-grid">
-        {% for look in emma_looks %}
-        {% set is_selected = look.id == selected_emma_look_id %}
-        <button
-          class="emma-look-choice{% if is_selected %} emma-look-choice-selected{% endif %}"
-          type="submit"
-          name="emma_look_id"
-          value="{{ look.id }}"
-          data-emma-look-id="{{ look.id }}"
-          aria-label="Usa il look {{ look.display_name }} per Emma"
-          aria-pressed="{{ 'true' if is_selected else 'false' }}"
-          {% if not reference_pack_mutable %}aria-disabled="true" disabled{% endif %}
-        >
-          <img src="{{ look.thumbnail_url }}" alt="{{ look.alt_text }}">
-          <span class="emma-look-name">{{ look.display_name }}</span>
-          {% if is_selected %}<span class="emma-look-selected-badge">Selezionato</span>{% endif %}
+    {% if active_job_retryable %}
+      <form class="run" action="{{ url }}{{ '/render/rebuild' if rebuilding else '/run' }}" method="post" data-studio>
+        {% if not rebuilding %}
+          <input type="hidden" name="through_step" value="{{ phase }}">
+          <input type="hidden" name="queued" value="true">
+          {% if phase in ['music', 'scenes', 'render', 'qc'] %}{{ consent(music_regeneration_cost if phase == 'music' else remaining_estimated_cost, true) }}{% endif %}
+        {% endif %}
+        <button class="button primary" type="submit">
+          {{ 'Riprova il montaggio gratuito' if rebuilding else 'Riprova avvio worker' if active_job.status.value == 'pending' else 'Riprendi la produzione' }}
         </button>
-        {% endfor %}
-      </div>
-    </fieldset>
-  </form>
-  {% if not reference_pack_mutable %}
-  <p class="locked-note emma-look-locked-note">Il look è bloccato perché la produzione video è già iniziata.</p>
-  {% endif %}
-
-  {% if legacy_reference %}
-  <article class="legacy-reference">
-    <div>
-      <p class="eyebrow">GIÀ CARICATA</p>
-      <strong>Reference proveniente dal vecchio flusso</strong>
-      <p>Non verrà eliminata: assegnale il ruolo corretto nel modulo qui sotto.</p>
-    </div>
-    <img class="reference-preview" src="/assets/{{ legacy_reference.id }}" alt="Reference già caricata">
-  </article>
-  {% endif %}
-
-  <div class="reference-grid">
-    {% for role in reference_role_order %}
-    {% set asset = reference_assets.get(role) %}
-    <article class="reference-card{% if asset or role == 'emma' %} reference-card-ready{% endif %}">
-      <div class="reference-card-heading">
-        <strong>{{ loop.index }}. {{ reference_role_labels.get(role) }}</strong>
-        <span class="status{% if asset or role == 'emma' %} status-approved{% endif %}">{% if role == 'emma' %}selezionato{% elif asset %}pronta{% else %}manca{% endif %}</span>
-      </div>
-      {% if role == 'emma' %}
-      <img class="reference-preview" src="{{ selected_emma_look.thumbnail_url }}" alt="Reference ufficiale Emma — {{ selected_emma_look.alt_text }}">
-      {% elif asset %}
-      <img class="reference-preview" src="/assets/{{ asset.id }}" alt="Reference {{ reference_role_labels.get(role) }}">
-      {% else %}
-      <div class="reference-placeholder">16:9 • PNG, JPEG o WebP</div>
-      {% endif %}
-    </article>
-    {% endfor %}
-  </div>
-
-  {% if active_job %}
-  <p class="locked-note">Il reference pack non può essere modificato mentre il worker è attivo.</p>
-  {% elif reference_pack_mutable and has_music and storyboard_approved %}
-  <div class="reference-preset-picker">
-    <div class="reference-preset-heading">
-      <div>
-        <strong>Reference pack precaricati</strong>
-        <p>Scegli un pack verificato: il server userà direttamente le immagini originali, senza ricaricarle dal computer.</p>
-      </div>
-    </div>
-    <div class="reference-preset-grid">
-      {% for preset in reference_presets %}
-      {% set is_recommended = preset.id == recommended_reference_preset_id %}
-      {% set is_selected = preset.id == selected_reference_preset_id %}
-      <form class="reference-preset-card{% if is_recommended %} reference-preset-recommended{% endif %}{% if is_selected %} reference-preset-selected{% endif %}" action="/episodes/{{ episode.id }}/reference-preset" method="post">
-        <input type="hidden" name="emma_look_id" value="{{ selected_emma_look_id }}">
-        <input type="hidden" name="reference_preset_id" value="{{ preset.id }}">
-        <div class="reference-preset-title">
-          <strong>{{ preset.display_name }}</strong>
-          {% if is_selected %}<span class="status status-approved">in uso</span>{% elif is_recommended %}<span class="status">consigliato</span>{% endif %}
-        </div>
-        <div class="reference-preset-images">
-          <img src="{{ preset.image_url('friends') }}" alt="Amici — {{ preset.display_name }}">
-          <img src="{{ preset.image_url('world') }}" alt="Mondo — {{ preset.display_name }}">
-        </div>
-        <p>{{ preset.description }}</p>
-        <button class="button{% if is_selected %} button-success{% elif is_recommended %} button-primary{% endif %}" type="submit">{% if is_selected %}Reimposta questo pack{% else %}Usa questo pack{% endif %}</button>
       </form>
-      {% endfor %}
-    </div>
-  </div>
-  <div class="reference-custom-heading">
-    <strong>Oppure carica un pack personalizzato</strong>
-    <small>Usa questa opzione soltanto per immagini diverse dai preset.</small>
-  </div>
-  <form class="reference-upload-form" action="/episodes/{{ episode.id }}/reference" method="post" enctype="multipart/form-data">
-    <input type="hidden" name="emma_look_id" value="{{ selected_emma_look_id }}">
-    {% if legacy_reference %}
-    <label class="existing-reference-role" for="existing-reference-role">L’immagine già caricata è
-      <small>Assegnala agli amici oppure al mondo dell’episodio.</small>
-      <select id="existing-reference-role" name="existing_role" required>
-        <option value="">Scegli il ruolo</option>
-        <option value="friends">Amici dell’episodio</option>
-        <option value="world">Mondo dell’episodio</option>
-      </select>
-    </label>
+    {% else %}
+      <p id="job-message" role="status">Aggiornamento automatico attivo. Puoi anche chiudere la pagina e tornare più tardi.</p>
+      <a href="{{ url }}">Aggiorna ora</a>
     {% endif %}
-    <div class="reference-locked">
-      <strong>1. Emma — {{ selected_emma_look.display_name }}</strong>
-      <small>Look ufficiale scelto sopra; non serve caricare Emma</small>
-    </div>
-    <label for="friends-reference-file">2. Amici dell’episodio
-      <small>{% if reference_assets.get('friends') %}Già presenti; scegli un file solo per sostituirli{% else %}Tutto il cast secondario, completo e su un’unica immagine{% endif %}</small>
-      <input id="friends-reference-file" type="file" name="friends_file" accept="image/png,image/jpeg,image/webp"{% if not legacy_reference and not reference_assets.get('friends') %} required{% endif %}>
-    </label>
-    <label for="world-reference-file">3. Mondo
-      <small>{% if reference_assets.get('world') %}Già presente; scegli un file solo per sostituirlo{% else %}Scenografia vuota, senza personaggi{% endif %}</small>
-      <input id="world-reference-file" type="file" name="world_file" accept="image/png,image/jpeg,image/webp"{% if not legacy_reference and not reference_assets.get('world') %} required{% endif %}>
-    </label>
-    <button class="button button-primary" type="submit">{% if has_reference %}Aggiorna reference pack{% else %}Completa reference pack{% endif %}</button>
-  </form>
-  {% elif not has_reference %}
-  <p class="locked-note">Il caricamento si sblocca dopo l’approvazione dello storyboard e la generazione della musica.</p>
-  {% else %}
-  <p class="locked-note">Il pack è bloccato perché la produzione video è già iniziata. Emma resta comunque la reference ufficiale inviata a Veo.</p>
-  {% endif %}
-</section>
-
-{% if main_render %}
-<section class="panel media-panel">
-  <div class="panel-title">
-    <div>
-      <p class="eyebrow">VIDEO PRINCIPALE UNITO</p>
-      <h2>Video completo 16:9</h2>
-      <small class="muted">Tutte le scene montate con la traccia musicale finale.</small>
-    </div>
-    <a class="button button-primary" href="/assets/{{ main_render.id }}?download=true">Scarica video completo</a>
+  </section>
+{% elif notice == 'draft' %}
+  <p class="alert" role="alert">La bozza è salvata. La preparazione automatica si è interrotta. Riprova da qui o inserisci il tuo testo.</p>
+{% elif jobs and jobs[0].status.value == 'failed' and episode.status.value == 'failed' %}
+  <div class="alert" role="alert">
+    <strong>{{ job_names.get(jobs[0].payload_json.get('through_step'), 'Produzione') }} interrotta.</strong>
+    Controlla la fase prima di riprovare. I file già salvati restano disponibili.
+    <details><summary>Mostra il motivo {{ icon('chevron',16) }}</summary><p>{{ jobs[0].error_text or 'Nessun dettaglio disponibile.' }}</p></details>
   </div>
-  <video controls playsinline preload="metadata"{% if thumbnail %} poster="/assets/{{ thumbnail.id }}"{% endif %}>
-    <source src="/assets/{{ main_render.id }}" type="video/mp4">
-    Il browser non riesce a riprodurre questo MP4.
-  </video>
-  <p class="muted media-check-note">Il player mostra soltanto MP4 H.264 con durata e decodifica verificate. Se resta fermo, usa la ricostruzione gratuita qui sotto.</p>
-</section>
 {% endif %}
+{% if reference_error %}<p role="alert" class="alert">{{ reference_error }}</p>{% endif %}
 
-{% if short_render or thumbnail %}
-<section class="detail-grid">
-  {% if short_render %}
-  <article class="panel media-panel">
-    <div class="panel-title">
-      <div><p class="eyebrow">SHORT</p><h2>Anteprima 9:16</h2></div>
-      <a class="button" href="/assets/{{ short_render.id }}?download=true">Scarica</a>
-    </div>
-    <video class="short-video" controls playsinline preload="metadata"{% if thumbnail %} poster="/assets/{{ thumbnail.id }}"{% endif %}>
-      <source src="/assets/{{ short_render.id }}" type="video/mp4">
-    </video>
-  </article>
-  {% endif %}
-  {% if thumbnail %}
-  <article class="panel">
-    <div class="panel-title"><div><p class="eyebrow">THUMBNAIL</p><h2>Copertina</h2></div></div>
-    <img class="thumbnail-preview" src="/assets/{{ thumbnail.id }}" alt="Thumbnail">
-  </article>
-  {% endif %}
-</section>
-{% endif %}
-
-{% if thumbnail_candidates|length > 1 %}
-<section class="panel" id="thumbnail-choice">
-  <div class="panel-title">
-    <div>
-      <p class="eyebrow">COPERTINA YOUTUBE</p>
-      <h2>Scegli fra 4 fotogrammi reali</h2>
-    </div>
+<div class="workspace">
+  <div class="editor">
+    {% include "_text.html" %}
+    {% include "_scenes.html" %}
+    {% include "_music.html" %}
+    {% include "_video.html" %}
+    {% if step == 5 %}{% include "_review.html" %}{% endif %}
   </div>
-  <p class="muted">Il sistema consiglia la variante più leggibile, ma la scelta finale resta tua. Cambiare copertina non richiama Veo e non ha costi.</p>
-  <div class="thumbnail-choice-grid">
-    {% for candidate in thumbnail_candidates %}
-    <form class="thumbnail-choice{% if candidate.selected %} thumbnail-choice-selected{% endif %}" action="/episodes/{{ episode.id }}/thumbnail/{{ candidate.id }}/select" method="post">
-      <img src="/assets/{{ candidate.id }}" alt="Copertina {{ loop.index }}">
-      <div>
-        <strong>Variante {{ loop.index }}</strong>
-        {% if candidate.selected %}
-        <span class="status status-approved">in uso</span>
-        {% elif candidate.metadata_json.get('recommended') %}
-        <span class="status">consigliata</span>
-        {% endif %}
-      </div>
-      <button class="button{% if candidate.selected %} button-success{% endif %}" type="submit">
-        {{ 'Copertina selezionata' if candidate.selected else 'Usa questa' }}
-      </button>
-    </form>
-    {% endfor %}
-  </div>
-</section>
-{% endif %}
-
-{% if render_rebuild_available %}
-<section class="panel render-rebuild-panel">
-  <div class="panel-title">
-    <div>
-      <p class="eyebrow">
-        {% if render_rebuild_recommended %}RIPARAZIONE DISPONIBILE{% else %}MONTAGGIO{% endif %}
-      </p>
-      <h2>
-        {% if render_rebuild_recommended %}
-        Ricostruisci video e copertina
-        {% else %}
-        Vuoi rifare soltanto il pacchetto finale?
-        {% endif %}
-      </h2>
-    </div>
-  </div>
-  <p class="muted">
-    Riutilizza le scene Veo e la musica già generate. Non effettua nuove
-    chiamate a pagamento e crea un MP4 verificato, lo Short e una copertina
-    ricavata da un fotogramma reale dell’episodio.
-  </p>
-  {% if not active_job %}
-  <form action="/episodes/{{ episode.id }}/render/rebuild" method="post">
-    <button class="button button-primary" type="submit">
-      Ricostruisci video e 4 copertine • $0
-    </button>
-  </form>
-  {% else %}
-  <p class="locked-note">Il comando si sblocca al termine del worker attivo.</p>
-  {% endif %}
-</section>
-{% endif %}
-
-<section class="detail-grid">
-  <article class="panel" id="lyrics-review">
-    <div class="panel-title">
-      <div><p class="eyebrow">CANZONE</p><h2>Testo</h2></div>
-      {% if lyrics_approved %}<span class="status status-approved">approvato</span>{% endif %}
-    </div>
-    {% if episode.lyrics_text %}
-      {% if has_lyrics and not lyrics_approved and not active_job %}
-      <form class="review-form" action="/episodes/{{ episode.id }}/lyrics" method="post">
-        <label for="lyrics-text">Testo da revisionare</label>
-        <textarea id="lyrics-text" name="lyrics_text" rows="18" minlength="20" maxlength="4000" required>{{ episode.lyrics_text }}</textarea>
-        <div class="review-actions">
-          <button class="button" type="submit">Salva modifiche</button>
-          <button class="button button-success" type="submit" formaction="/episodes/{{ episode.id }}/lyrics/approve">Approva il testo mostrato</button>
-        </div>
-      </form>
+  <aside class="inspector">
+    <section class="panel">
+      <h3>Il tuo episodio</h3>
+      <p class="summary-copy">{{ episode.hook }}</p>
+      <dl class="facts">
+        <div><dt>Durata</dt><dd>{{ duration(episode.duration_seconds) }}</dd></div>
+        <div><dt>Lingua</dt><dd>{{ 'Italiano' if episode.language == 'it' else 'Inglese' }}</dd></div>
+        <div><dt>Genere</dt><dd>{{ episode.theme|replace('_',' ')|capitalize }}</dd></div>
+        <div><dt>Pubblico</dt><dd>{{ episode.age_min_months }}–{{ episode.age_max_months }} mesi</dd></div>
+      </dl>
+      {% if episode.photo_story %}
+      <a class="look-link" href="#character-reference">
+        {% for image in photos.values() if image.selected %}<img src="/assets/{{ image.id }}" alt="">{% endfor %}
+        <span><small>Storia fotografica</small><strong>Vedi le immagini ({{ photos|length }})</strong></span>{{ icon('right',17) }}
+      </a>
       {% else %}
-      <pre class="lyrics">{{ episode.lyrics_text }}</pre>
+      <a class="look-link" href="#character-reference">
+        <img src="{{ selected_emma_look.thumbnail_url }}" alt="">
+        <span><small>Look di Emma</small><strong>{{ selected_emma_look.display_name }}</strong></span>{{ icon('right',17) }}
+      </a>
       {% endif %}
-    {% else %}
-    <p class="muted">Non ancora generato.</p>
+    </section>
+    <section class="panel costs">
+      <h3>Costi dell’episodio</h3>
+      <dl class="facts">
+        <div><dt>Registrati</dt><dd>${{ "%.2f"|format(episode.actual_cost_usd) }}</dd></div>
+        <div><dt>Stima iniziale</dt><dd>${{ "%.2f"|format(estimated_cost) }}</dd></div>
+      </dl>
+      {% if live and episode.photo_story %}
+        <small>Solo la generazione della canzone richiede crediti. Le immagini restano nello Studio.</small>
+      {% else %}
+        <small>{{ 'Confermerai le spese di musica e video separatamente.' if live else 'In modalità prova non consumi crediti.' }}</small>
+      {% endif %}
+    </section>
+    {% if step == 5 and growth.confidence != 'nessun dato' %}
+    <a class="panel" href="/growth">{{ icon('stats',17) }} Statistiche · {{ growth.score }}/100</a>
     {% endif %}
-  </article>
-
-  <article class="panel" id="storyboard-review">
-    <div class="panel-title">
-      <div><p class="eyebrow">REGIA</p><h2>Storyboard</h2></div>
-      {% if storyboard_approved %}<span class="status status-approved">approvato</span>{% endif %}
+  </aside>
+</div>
+<details class="panel records" id="records">
+  <summary>Dettagli tecnici e file {{ icon('chevron',17) }}</summary>
+  <p><strong>Personaggi</strong> · {{ episode.featured_characters|join(', ') }}</p>
+  <p><strong>Parole chiave</strong> · {{ episode.target_words|join(', ') }}</p>
+  {% if jobs %}
+  <h3>Ultime lavorazioni</h3>
+  {% for job in jobs %}
+    <div class="record"><span>{{ job_names.get(job.payload_json.get('through_step'), job.job_type) }}</span>
+      <span>{{ job.status.value }} · {{ job.created_at.strftime('%d/%m/%Y %H:%M') }} UTC</span>
+      <a href="/api/jobs/{{ job.id }}">Dettagli</a>
     </div>
-    {% if episode.storyboard_json %}
-    {% if storyboard_editable %}
-    <form class="storyboard-edit-form" action="/episodes/{{ episode.id }}/storyboard" method="post">
-      <p class="muted storyboard-help">Modifica le singole scene. L’inizio viene ricalcolato automaticamente dalle durate; il totale deve restare di {{ episode.duration_seconds }} secondi.</p>
-      <ol class="storyboard storyboard-editor">
-        {% for scene in episode.storyboard_json %}
-        <li>
-          <div class="storyboard-scene-meta">
-            <strong>Scena {{ loop.index }}</strong>
-            <span>{{ scene.start_seconds }}–{{ scene.start_seconds + scene.duration_seconds }}s</span>
-            <input type="hidden" name="scene_index" value="{{ scene.index }}">
-            <label>
-              Durata
-              <span class="input-with-unit">
-                <input type="number" name="scene_duration_seconds" value="{{ scene.duration_seconds }}" min="4" max="12" required>
-                <small>sec</small>
-              </span>
-            </label>
-          </div>
-          <div class="storyboard-scene-fields">
-            <div class="storyboard-fields-row">
-              <label>
-                Parola o colore
-                <input type="text" name="scene_word" value="{{ scene.word }}" minlength="1" maxlength="100" required>
-              </label>
-              <label>
-                Verso associato
-                <input type="text" name="scene_lyric_cue" value="{{ scene.lyric_cue }}" minlength="1" maxlength="300" required>
-              </label>
-            </div>
-            <label>
-              Azione e regia
-              <textarea name="scene_action" rows="3" minlength="3" maxlength="800" required>{{ scene.action }}</textarea>
-            </label>
-            <label>
-              Inquadratura
-              <input type="text" name="scene_shot" value="{{ scene.shot }}" minlength="3" maxlength="300" required>
-            </label>
-          </div>
-        </li>
-        {% endfor %}
-      </ol>
-      <div class="storyboard-total">
-        <span>Durata episodio</span>
-        <strong>{{ episode.duration_seconds }} secondi</strong>
-      </div>
-      <div class="review-actions">
-        <button class="button" type="submit">Salva modifiche</button>
-        <button class="button button-success" type="submit" formaction="/episodes/{{ episode.id }}/storyboard/approve">Salva e approva storyboard</button>
-      </div>
-    </form>
-    {% else %}
-    <ol class="storyboard">
-      {% for scene in episode.storyboard_json %}
-      <li>
-        <span>{{ scene.start_seconds }}–{{ scene.start_seconds + scene.duration_seconds }}s</span>
-        <p>
-          <strong>{{ scene.word }}</strong><br>
-          {% if scene.lyric_cue %}<em>“{{ scene.lyric_cue }}”</em><br>{% endif %}
-          {{ scene.action }}
-          {% if scene.shot %}<br><small>{{ scene.shot }}</small>{% endif %}
-        </p>
-      </li>
-      {% endfor %}
-    </ol>
-    {% if has_storyboard and not storyboard_approved and not active_job %}
-    <form class="approval-form" action="/episodes/{{ episode.id }}/storyboard/approve" method="post">
-      <p>L’approvazione blocca la regia editoriale e abilita la prima fase a pagamento.</p>
-      <button class="button button-success" type="submit">Approva storyboard</button>
-    </form>
-    {% endif %}
-    {% if has_storyboard and not active_job %}
-    <p class="locked-note">Lo storyboard è bloccato perché la produzione musicale o video è già iniziata.</p>
-    {% endif %}
-    {% endif %}
-    {% else %}
-    <p class="muted">Non ancora generato.</p>
-    {% endif %}
-  </article>
-</section>
-
-<section class="panel">
-  <div class="panel-title">
-    <div><p class="eyebrow">GROWTH LAB</p><h2>{{ growth.score }}/100 • confidenza {{ growth.confidence }}</h2></div>
-    <a class="button" href="/growth">Apri report</a>
-  </div>
-  <p>{{ growth.recommendation }}</p>
-</section>
-
-<section class="panel">
-  <div class="panel-title">
-    <div><p class="eyebrow">PROVENIENZA</p><h2>Registro asset</h2></div>
-  </div>
+    {% if job.error_text %}<p class="alert">{{ job.error_text }}</p>{% endif %}
+  {% endfor %}
+  {% endif %}
   {% if episode.assets %}
-  <div class="asset-table">
-    {% for asset in episode.assets %}
-    <div class="asset-row">
-      <span class="asset-kind">{{ asset.kind.value }}</span>
-      <span>{{ asset.provider }}</span>
-      <span>v{{ asset.variant }}</span>
-      <span>{{ asset.width or '—' }}×{{ asset.height or '—' }}</span>
-      <span>${{ "%.3f"|format(asset.cost_usd) }}</span>
+  <h3>Registro file</h3>
+  {% for asset in episode.assets %}
+    <div class="record"><span>{{ asset.kind.value }} · v{{ asset.variant }}</span>
+      <span>{{ asset.provider }} · ${{ "%.3f"|format(asset.cost_usd) }}</span>
       <a href="/assets/{{ asset.id }}">Apri</a>
     </div>
-    {% endfor %}
-  </div>
+  {% endfor %}
   {% endif %}
-</section>
+</details>
 {% endblock %}

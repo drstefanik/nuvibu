@@ -1,6 +1,20 @@
 {% extends "base.html" %}
-{% block title %}Growth Lab{% endblock %}
+{% block title %}Statistiche · Nuvibù Studio{% endblock %}
 {% block content %}
-<section class="narrow-heading"><p class="eyebrow">GROWTH LAB</p><h1>Misura. Non indovinare.</h1><p>Il punteggio confronta percentuale vista, retention relativa, CTR e iscritti per mille visualizzazioni. Non è una previsione di viralità.</p></section>
-<section class="panel"><div class="growth-table"><div class="growth-row growth-head"><span>Episodio</span><span>Views</span><span>Vista media</span><span>Punteggio</span><span>Indicazione</span></div>{% for row in rows %}<a class="growth-row" href="/episodes/{{ row.episode.id }}"><span><strong>{{ row.episode.title }}</strong><small>{{ row.episode.theme }}</small></span><span>{{ row.metric.views if row.metric else 0 }}</span><span>{{ ("%.1f%%"|format(row.metric.average_view_percentage)) if row.metric else '—' }}</span><span><strong>{{ row.growth.score }}</strong><small>{{ row.growth.confidence }}</small></span><span>{{ row.growth.recommendation }}</span></a>{% else %}<p class="muted">Nessun episodio disponibile.</p>{% endfor %}</div></section>
+<a class="backlink" href="/">{{ icon('back',16) }} I tuoi episodi</a>
+<h1>Statistiche</h1>
+<p class="intro">L’ultima rilevazione di ogni episodio. Il punteggio combina durata di visione, fidelizzazione, clic e nuovi iscritti.</p>
+<section class="panel">
+  {% for row in rows %}
+    <a class="stat-row" href="/episodes/{{ row.episode.id }}">
+      <strong>{{ row.episode.title }}</strong>
+      {% if row.metric %}
+      <span><small>Visualizzazioni</small>{{ row.metric.views }}</span>
+      <span><small>Parte vista in media</small>{{ "%.1f%%"|format(row.metric.average_view_percentage) }}</span>
+      <span><small>Punteggio</small>{{ row.growth.score }}/100</span>
+      <p>{{ row.growth.recommendation }}</p>
+      {% else %}<p>Dati non ancora disponibili</p>{% endif %}
+    </a>
+  {% else %}<p class="muted">Qui troverai le statistiche dopo aver creato il tuo primo episodio.</p>{% endfor %}
+</section>
 {% endblock %}
