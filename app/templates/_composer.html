@@ -1,0 +1,70 @@
+{% set selected = starters.get(starter_id|default('')) %}
+<form action="/episodes/quick" method="post" id="composer" data-studio>
+  <section class="hero">
+    <div class="hero-art" aria-hidden="true"></div>
+    <div class="composer-body">
+      <h1>Cosa fa <span>Emma</span> oggi?</h1>
+      <p>Scrivi un’idea o scegli un esempio. La prima bozza è gratuita.</p>
+      <div class="composer">
+        <label for="idea" class="sr-only">Idea per l’episodio</label>
+        <textarea name="idea" id="idea" placeholder="Es. Emma scopre i colori dell’arcobaleno saltando tra le pozzanghere…" rows="2" minlength="3" maxlength="220" required>{{ selected.idea if selected else idea|default('') }}</textarea>
+        <div class="compose-tools">
+          <label class="picker">{{ icon('clock',17) }}<span class="sr-only">Durata</span>
+            <select id="duration" name="duration_seconds" aria-label="Durata">
+              {% for seconds in ([30,45,60,75,90,120,150,160,180] + [duration_limit])|unique if seconds <= duration_limit %}
+              <option value="{{ seconds }}" {{ 'selected' if seconds == [75, duration_limit]|min }}>{{ duration(seconds) }}</option>
+              {% endfor %}
+              <option value="custom">Altra…</option>
+            </select>{{ icon('chevron',13) }}
+          </label>
+          <label class="picker">{{ icon('world',17) }}<span class="sr-only">Lingua</span>
+            <select name="language" aria-label="Lingua"><option value="it">Italiano</option><option value="en">English</option></select>{{ icon('chevron',13) }}
+          </label>
+          <button type="button" class="quiet customize" aria-expanded="false" aria-controls="options" id="customize">{{ icon('sliders',18) }}<span>Opzioni</span></button>
+          <button class="button primary create" type="submit">{{ icon('spark') }} Crea bozza</button>
+        </div>
+      </div>
+      <div class="ideas" aria-label="Esempi di episodi">
+        {% for key, starter in starters.items() %}
+          <a class="idea" href="/episodes/new?starter={{ key }}" data-starter="{{ key }}" data-idea="{{ starter.idea }}" data-look="{{ starter.look }}" data-theme="{{ starter.theme }}" aria-pressed="{{ 'true' if starter == selected else 'false' }}">
+            <span aria-hidden="true">{{ ['🐮','🌙','🎾'][loop.index0] }}</span>{{ starter.label }}
+          </a>
+        {% endfor %}
+      </div>
+      <input type="hidden" name="starter_id" value="{{ starter_id|default('') }}">
+      <p id="preset-note" role="status" {% if not selected %}hidden{% endif %}>Look di Emma, amici e sfondo inclusi. Puoi cambiarli prima del video.</p>
+    </div>
+  </section>
+  <details class="options panel" id="options" {% if request.url.path == '/episodes/new' %}open{% endif %}>
+    <summary>{{ icon('sliders') }} Personalizza la bozza {{ icon('chevron',18) }}</summary>
+    <div class="fields">
+      <label>Titolo<input name="title" placeholder="Ricavato dall’idea" maxlength="180" minlength="3"></label>
+      <label>Genere<select name="theme" id="theme">
+        <option value="">Automatico</option>
+        {% for key, preset in formats.items() %}
+        <option value="{{ key }}" data-bpm="{{ preset.bpm }}" data-min="{{ bpm_ranges[key][0] }}" data-max="{{ bpm_ranges[key][1] }}" data-direction="{{ preset.direction }}">{{ labels[key] }}</option>
+        {% endfor %}
+      </select></label>
+      <label class="wide">Hai già il testo? <small>Incollalo qui per usarlo al posto del testo automatico.</small>
+        <textarea name="lyrics" rows="4" minlength="20" maxlength="4000" placeholder="[Strofa 1]"></textarea>
+      </label>
+      <label>Parole chiave<input name="target_words" placeholder="Es. luna, stelle, cielo"></label>
+      <label>Personaggi oltre a Emma<input name="featured_characters" placeholder="Es. Nuvi, Pappì"></label>
+      <label>Look di Emma<select name="look_id" id="look-id">
+        <option value="">Automatico</option>
+        {% for look in looks %}<option value="{{ look.id }}">{{ look.display_name }}</option>{% endfor %}
+      </select></label>
+      <label id="custom-length" hidden>Durata in secondi<input type="number" min="15" max="{{ duration_limit }}" id="seconds" disabled required></label>
+      <label>Ritmo delle immagini<select name="visual_pacing"><option value="gentle">Dolce</option><option value="medium">Medio</option><option value="energetic">Vivace</option></select></label>
+      <div class="age-range">
+        <label>Da (mesi)<input type="number" name="age_min_months" value="9" min="0" max="48" required></label>
+        <label>A (mesi)<input type="number" name="age_max_months" value="48" min="1" max="60" required></label>
+      </div>
+      <label>Tempo (BPM)<input type="number" id="bpm" name="bpm" min="60" max="160" placeholder="Automatico"></label>
+      <label class="wide">Direzione musicale e vocale
+        <textarea name="music_direction" id="direction" rows="3" placeholder="Adattata al genere. Scrivi qui solo se vuoi personalizzarla." minlength="20" maxlength="4000"></textarea>
+      </label>
+    </div>
+    <div class="actions"><button type="submit" class="button primary">{{ icon('spark') }} Crea bozza</button></div>
+  </details>
+</form>

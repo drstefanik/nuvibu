@@ -40,11 +40,13 @@ from ..providers.veo import veo_price_per_second
 from .prompts import (
     emma_visual_guard,
     generate_storyboard,
+    scene_durations,
     music_prompt,
     publish_metadata,
     scene_prompt,
 )
 from .lyrics_engine import generate_song
+from .starter_songs import SONGS, starter_script
 from .render import (
     concatenate_scenes,
     create_thumbnail_variants,
@@ -860,7 +862,11 @@ class PipelineService:
     ) -> float:
         if self.settings.provider_mode == "mock":
             return 0.0
-        storyboard = episode.storyboard_json or generate_storyboard(episode)
+        # Cost estimates must not try to write a song for an unfinished brief.
+        storyboard = episode.storyboard_json or [
+            {"index": i, "duration_seconds": length}
+            for i, length in enumerate(scene_durations(episode.duration_seconds))
+        ]
         uses_reference = self.character_reference(episode) is not None
         existing_variants = (
             {
@@ -1914,15 +1920,22 @@ class PipelineService:
         self._clear_content_approvals(episode, "lyrics", "storyboard")
         episode.storyboard_json = []
         episode.qc_json = {}
-        catalog = self._catalog_episodes(episode)
-        generation = generate_song(
-            episode,
-            recent_episodes=catalog[:10],
-            catalog_episodes=catalog,
-        )
-        episode.lyrics_text = generation.lyrics
         concept = dict(episode.concept_json or {})
-        concept["editorial_generation"] = generation.diagnostics()
+        if concept.get("starter") in SONGS:
+            episode.lyrics_text, concept["starter_plan"] = starter_script(episode)
+            provider = "studio-starter"
+            metadata = {"starter": concept["starter"]}
+        else:
+            catalog = self._catalog_episodes(episode)
+            generation = generate_song(
+                episode,
+                recent_episodes=catalog[:10],
+                catalog_episodes=catalog,
+            )
+            episode.lyrics_text = generation.lyrics
+            concept["editorial_generation"] = generation.diagnostics()
+            provider = "editorial-engine-v2"
+            metadata = {"editorial_generation": concept["editorial_generation"]}
         episode.concept_json = concept
         title, description, tags = publish_metadata(episode)
         episode.publish_title = title
@@ -1935,11 +1948,9 @@ class PipelineService:
             kind=AssetKind.LYRICS,
             path=path,
             mime_type="text/plain",
-            provider="editorial-engine-v2",
+            provider=provider,
             selected=True,
-            metadata={
-                "editorial_generation": generation.diagnostics(),
-            },
+            metadata=metadata,
         )
         episode.status = EpisodeStatus.LYRICS_READY
         self.db.commit()

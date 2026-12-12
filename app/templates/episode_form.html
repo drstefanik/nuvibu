@@ -1,54 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Nuovo episodio{% endblock %}
+{% block title %}Nuovo episodio · Nuvibù Studio{% endblock %}
 {% block content %}
-<section class="narrow-heading"><p class="eyebrow">NUOVO BRIEF • EMMA &amp; FRIENDS</p><h1>Una nuova avventura di Emma.</h1><p>Emma è sempre la protagonista. Il primo evento deve arrivare subito e ogni scena deve aggiungere un’azione, un amico o una trasformazione.</p></section>
-<form class="form-card" action="/episodes" method="post">
-  <div class="field-grid two">
-    <label>Titolo di lavoro<input name="title" value="Pulcini Arcobaleno" required></label>
-    <label>Format<select id="episode-format" name="theme"><option value="colori e trasformazioni">Colori e trasformazioni</option><option value="animali e versi">Animali e versi</option><option value="baby dance">Baby dance</option><option value="cucù e sorpresa">Cucù e sorpresa</option><option value="storia musicale">Storia musicale</option><option value="nanna">Nanna</option></select></label>
-  </div>
-  <label>Hook<input name="hook" value="Emma guida sette pulcini tra pozze magiche che cambiano colore" required></label>
-  <div class="field-grid two top-gap">
-    <label>Parole, colori o oggetti <small>separati da virgola</small><input name="target_words" value="arcobaleno"></label>
-    <label>Personaggi <small>Emma viene sempre aggiunta e bloccata come protagonista</small><input name="featured_characters" value="Emma, Nuvi la nuvola, Pulcini Arcobaleno"></label>
-  </div>
-  <div class="field-grid four">
-    <label>Età minima<input type="number" name="age_min_months" value="9" min="0" max="48"></label>
-    <label>Età massima<input type="number" name="age_max_months" value="48" min="1" max="60"></label>
-    <label>Durata sec<input type="number" name="duration_seconds" value="75" min="30" max="{{ settings.max_episode_seconds }}"></label>
-    <label>BPM <small id="bpm-guidance">Colori: 96–132</small><input id="episode-bpm" type="number" name="bpm" value="108" min="60" max="160"></label>
-  </div>
-  <label for="music-direction">Direzione musicale e vocale
-    <small>Inviata al generatore musicale separatamente dal testo</small>
-    <textarea id="music-direction" name="music_direction" rows="7" minlength="20" maxlength="4000" required>{{ default_music_direction }}</textarea>
-  </label>
-  <div class="field-grid two">
-    <label>Ritmo visivo<select name="visual_pacing"><option value="gentle" selected>Dolce: scene da circa 8 sec</option><option value="medium">Medio: scene da circa 6 sec</option><option value="energetic">Energico: scene da circa 5 sec</option></select></label>
-    <label>Lingua<select name="language"><option value="it">Italiano</option><option value="en">English</option></select></label>
-  </div>
-  <div class="notice"><strong>Standard Nuvibù — Emma &amp; Friends:</strong> Emma compare in ogni scena con reference ufficiale bloccata. 75 secondi è il formato consigliato; testo per sezioni, musica originale, storyboard sincronizzato e revisione umana integrale prima dell’upload.</div>
-  <div class="form-actions"><a class="button" href="/">Annulla</a><button class="button button-primary" type="submit">Crea episodio</button></div>
-</form>
-<script>
-  (() => {
-    const format = document.getElementById("episode-format");
-    const bpm = document.getElementById("episode-bpm");
-    const guidance = document.getElementById("bpm-guidance");
-    const recommendations = {
-      "colori e trasformazioni": { value: 112, label: "Colori: 96–132" },
-      "animali e versi": { value: 110, label: "Animali: 92–128" },
-      "baby dance": { value: 145, label: "Baby dance: 128–155" },
-      "cucù e sorpresa": { value: 104, label: "Cucù: 86–122" },
-      "storia musicale": { value: 108, label: "Storia: 82–128" },
-      "nanna": { value: 72, label: "Nanna: 60–82" }
-    };
-    let bpmEdited = false;
-    bpm.addEventListener("input", () => { bpmEdited = true; });
-    format.addEventListener("change", () => {
-      const recommendation = recommendations[format.value] || recommendations["storia musicale"];
-      guidance.textContent = recommendation.label;
-      if (!bpmEdited) bpm.value = recommendation.value;
-    });
-  })();
-</script>
+<a class="backlink" href="/">{{ icon('back',16) }} I tuoi episodi</a>
+{% include "_composer.html" %}
 {% endblock %}

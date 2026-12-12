@@ -43,6 +43,13 @@ ITALIAN_DIRECTION_MARKERS = (
     "voce",
 )
 DIRECTION_STYLE_MAPPINGS = (
+    (("ninna nanna", "lullaby"), "quiet lullaby with a soft steady pulse and a gentle ending"),
+    (("carillon",), "delicate music box with warm strings"),
+    (("pianoforte",), "warm piano"),
+    (("pop acustico",), "playful acoustic pop"),
+    (("percussioni leggere",), "soft acoustic percussion"),
+    (("xilofono",), "bright xylophone accents"),
+    (("risposte brevi", "domande e risposte"), "short vocal call and response"),
     (("electro-pop", "electropop"), "electro-pop"),
     (("dance-pop", "dance pop"), "dance-pop"),
     (
@@ -220,6 +227,7 @@ def build_music_v2_composition_plan(
     # lyrics constraint cannot collapse the result into spoken or a-cappella
     # vocals.
     direction = music_direction.strip()
+    lullaby = any(term in direction.casefold() for term in ("ninna nanna", "lullaby"))
     direction_styles = _provider_direction_styles(direction)
     direction_negative_styles = _provider_direction_negative_styles(direction)
     if direction:
@@ -317,7 +325,9 @@ def build_music_v2_composition_plan(
                     ]
                 )
         if "ritornello" in normalized_name or "chorus" in normalized_name:
-            if direction:
+            if lullaby:
+                positive_styles.append("soft repeated melody with even dynamics and no sudden changes")
+            elif direction:
                 positive_styles.extend(
                     [
                         "memorable chorus hook",
@@ -344,7 +354,9 @@ def build_music_v2_composition_plan(
                     else "steady ukulele, kick, bass and glockenspiel accompaniment"
                 )
             )
-        if "final" in normalized_name or "outro" in normalized_name:
+        if lullaby and ("final" in normalized_name or "outro" in normalized_name):
+            positive_styles.append("quiet bedtime ending, instruments settling under the final sung line")
+        elif "final" in normalized_name or "outro" in normalized_name:
             positive_styles.extend(
                 [
                     "largest full-band arrangement",

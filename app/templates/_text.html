@@ -1,0 +1,39 @@
+<section class="stage panel" id="lyrics-review" aria-label="Testo">
+  {% if has_lyrics and not lyrics_approved and not active_job %}
+    <h2>Rivedi il testo</h2>
+    <p class="intro">Correggi le parole direttamente qui. Quando approvi, lo studio prepara le scene gratuitamente.</p>
+    <form action="{{ url }}/lyrics" method="post" data-studio data-editor>
+      <label class="sr-only" for="lyrics-text">Testo della canzone</label>
+      <textarea class="lyrics" id="lyrics-text" name="lyrics_text" minlength="20" maxlength="4000" required>{{ episode.lyrics_text }}</textarea>
+      <input type="hidden" name="prepare_storyboard" value="true">
+      <div class="actions">
+        <button class="button" type="submit">Salva modifiche</button>
+        <button class="button primary" type="submit" formaction="{{ url }}/lyrics/approve">Approva e prepara le scene {{ icon('right',18) }}</button>
+      </div>
+    </form>
+  {% elif episode.lyrics_text %}
+    <h2>Testo {{ 'approvato' if lyrics_approved }}</h2>
+    <pre class="lyrics">{{ episode.lyrics_text }}</pre>
+    {% if lyrics_approved and storyboard_editable and not active_job %}
+      <details class="fold">
+        <summary>{{ icon('edit',17) }} Modifica il testo approvato {{ icon('chevron',17) }}</summary>
+        <form action="{{ url }}/lyrics" method="post" data-editor data-studio>
+          <label>Nuova versione<textarea class="lyrics" name="lyrics_text" minlength="20" maxlength="4000" required>{{ episode.lyrics_text }}</textarea></label>
+          <label class="check"><input type="checkbox" required autocomplete="off">Salvando, annullo le approvazioni e rimuovo le scene scritte per il vecchio testo.</label>
+          <button type="submit" class="button">Salva come bozza</button>
+        </form>
+      </details>
+    {% endif %}
+    {% if not has_lyrics and not active_job %}<p class="alert">Il file del testo non è disponibile. Verifica i file prima di riprovare.</p>{% endif %}
+  {% elif not active_job %}
+    <h2>Prepara il testo</h2>
+    <p class="intro">Crea la prima bozza gratuita oppure usa le parole che hai già scritto.</p>
+    {{ run('lyrics', 'Genera testo') }}
+    <details class="fold"><summary>{{ icon('edit',17) }} Inserisci il tuo testo {{ icon('chevron',17) }}</summary>
+      <form action="{{ url }}/lyrics" method="post" data-studio data-editor>
+        <label>Testo<textarea rows="9" name="lyrics_text" minlength="20" maxlength="4000" required></textarea></label>
+        <div class="actions"><button type="submit" class="button primary">Salva il testo</button></div>
+      </form>
+    </details>
+  {% else %}<h2>Testo in preparazione</h2>{% endif %}
+</section>

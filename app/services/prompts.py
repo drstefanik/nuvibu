@@ -156,6 +156,13 @@ def scene_prompt(
     )
 
 
+def scene_durations(seconds: int) -> list[int]:
+    """Plan against Veo's 8-second reference clips, even before lyrics exist."""
+    count = max(2, math.ceil(seconds / 8))
+    base, extra = divmod(seconds, count)
+    return [base + (i < extra) for i in range(count)]
+
+
 def generate_storyboard(episode: Episode) -> list[dict[str, Any]]:
     words = [w.strip() for w in episode.target_words if w.strip()] or [
         "nuvola",
@@ -163,14 +170,14 @@ def generate_storyboard(episode: Episode) -> list[dict[str, Any]]:
         "sorpresa",
         "arcobaleno",
     ]
-    # Subject references on the full Veo model generate eight-second clips.
-    # Plan close to that boundary and express pacing inside each shot instead
-    # of buying many short clips that are later discarded.
-    target_scene_duration = 8
-    count = max(2, math.ceil(episode.duration_seconds / target_scene_duration))
-    base_duration, remainder = divmod(episode.duration_seconds, count)
+    durations = scene_durations(episode.duration_seconds)
+    count = len(durations)
+    concept = episode.concept_json or {}
+    plan = concept.get("starter_plan", [])
     lyrics = lyric_sections(episode.lyrics_text or generate_lyrics(episode))
     sung_lines = [line for _name, lines in lyrics for line in lines]
+    if not sung_lines:
+        raise ValueError("Il testo deve contenere almeno un verso.")
     default_actions = [
         "Open immediately on Emma's face as she parts two soft clouds and reveals her friends to camera",
         "Emma shows the story problem clearly, then notices the first magical clue with her friends",
@@ -206,12 +213,17 @@ def generate_storyboard(episode: Episode) -> list[dict[str, Any]]:
         "cinematic wide hero reveal",
         "front-facing wide finale with a slow pull-back",
     ]
+    if concept.get("guided"):
+        shots = [
+            "Campo largo, lieve avvicinamento a Emma", "Piano medio ad altezza occhi",
+            "Figura intera, movimento morbido", "Piano medio sulla reazione di Emma",
+            "Campo largo frontale", "Piano medio di tre quarti",
+            "Dettaglio del gesto con Emma visibile", "Carrello laterale lento",
+            "Campo largo con Emma al centro", "Lento allontanamento sulla posa finale",
+        ]
     scenes: list[dict[str, Any]] = []
     elapsed = 0
-    for index in range(count):
-        duration = base_duration + (1 if index < remainder else 0)
-        if duration <= 0:
-            break
+    for index, duration in enumerate(durations):
         word = words[index % len(words)]
         narrative_index = min(
             len(actions) - 1,
@@ -228,6 +240,19 @@ def generate_storyboard(episode: Episode) -> list[dict[str, Any]]:
             round(index * (len(sung_lines) - 1) / max(1, count - 1)),
         )
         lyric_cue = sung_lines[cue_index]
+        if plan:
+            beat = plan[round(index * (len(plan) - 1) / (count - 1))]
+            action, word = beat["action"], beat["word"]
+            if beat["lyric_cue"] in sung_lines:
+                lyric_cue = beat["lyric_cue"]
+        elif concept.get("guided") and not progression:
+            # Pasted lyrics have no generated cast or magical props.
+            action = f"Emma indica {word} e riproduce il gesto suggerito dal verso."
+        if concept.get("guided") and scenes and action == scenes[-1]["action"]:
+            action = (
+                f"Emma segue con lo sguardo {word}, poi chiude il movimento al ritmo della musica."
+                if not plan else f"Emma completa il gesto e tiene la posa. {action}"
+            )
         scenes.append(
             {
                 "index": index,

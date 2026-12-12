@@ -277,27 +277,30 @@ gcloud run jobs add-iam-policy-binding "${WORKER_JOB}" \
   --role roles/run.jobsExecutorWithOverrides >/dev/null
 
 
-echo "Creating the corrected tennis-first Wimbledon episode"
-gcloud run jobs deploy "${EDITORIAL_RELEASE_JOB}" \
-  --project "${PROJECT_ID}" \
-  --image "${IMAGE}" \
-  --region "${RUN_REGION}" \
-  --service-account "${WEB_SA}" \
-  --command python \
-  --args scripts/create_wimbledon_consistency_episode.py \
-  --tasks 1 \
-  --parallelism 1 \
-  --max-retries 0 \
-  --task-timeout 600s \
-  --cpu 1 \
-  --memory 512Mi \
-  --set-env-vars "${COMMON_ENV},RUNTIME_ROLE=maintenance" \
-  --set-secrets "DATABASE_URL=database-url:${DATABASE_SECRET_VERSION}" \
-  --add-volume "${VOLUME_SPEC}"
-gcloud run jobs execute "${EDITORIAL_RELEASE_JOB}" \
-  --project "${PROJECT_ID}" \
-  --region "${RUN_REGION}" \
-  --wait
+# Content imports are independent of application updates.
+if [[ "${IMPORT_WIMBLEDON_EPISODE:-0}" == "1" ]]; then
+  echo "Creating the corrected tennis-first Wimbledon episode"
+  gcloud run jobs deploy "${EDITORIAL_RELEASE_JOB}" \
+    --project "${PROJECT_ID}" \
+    --image "${IMAGE}" \
+    --region "${RUN_REGION}" \
+    --service-account "${WEB_SA}" \
+    --command python \
+    --args scripts/create_wimbledon_consistency_episode.py \
+    --tasks 1 \
+    --parallelism 1 \
+    --max-retries 0 \
+    --task-timeout 600s \
+    --cpu 1 \
+    --memory 512Mi \
+    --set-env-vars "${COMMON_ENV},RUNTIME_ROLE=maintenance" \
+    --set-secrets "DATABASE_URL=database-url:${DATABASE_SECRET_VERSION}" \
+    --add-volume "${VOLUME_SPEC}"
+  gcloud run jobs execute "${EDITORIAL_RELEASE_JOB}" \
+    --project "${PROJECT_ID}" \
+    --region "${RUN_REGION}" \
+    --wait
+fi
 
 EXISTING_SERVICE_URL="$(
   gcloud run services describe "${WEB_SERVICE}" \
@@ -346,7 +349,7 @@ import json
 import sys
 
 payload = json.loads(sys.argv[1])
-expected = {"la-fattoria-v1", "nanna-arcobaleno-v1"}
+expected = {"la-fattoria-v1", "nanna-arcobaleno-v1", "wimbledon-tennis-v1"}
 actual = set(payload.get("reference_presets", []))
 if payload.get("status") != "ok" or actual != expected:
     raise SystemExit(1)

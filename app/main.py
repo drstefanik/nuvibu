@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime, timezone
 from ipaddress import ip_address
+import logging
 import secrets
 import tempfile
 import time
@@ -22,8 +23,9 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session, load_only
+from pydantic import ValidationError
 
 from .auth import (
     LoginAttemptLimiter,
@@ -44,6 +46,7 @@ from .music_direction import DEFAULT_MUSIC_DIRECTION
 from .providers.youtube import YouTubeClient
 from .reference_presets import (
     REFERENCE_PRESET_ROLES,
+    ReferencePreset,
     REFERENCE_PRESETS,
     ReferencePresetCatalogError,
     get_reference_preset,
@@ -62,6 +65,12 @@ from .services.pipeline import (
     slugify,
 )
 from .services.worker_dispatch import dispatch_worker_job
+from .services.lyrics_engine import FORMAT_LABELS
+from .services.prompts import lyric_sections
+from .services.safety import FORMAT_BPM_RANGES
+from .services.studio import FORMATS, STARTERS, guided_brief
+
+logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
@@ -254,6 +263,12 @@ async def console_security(request: Request, call_next):
                 )
             )
     response = await call_next(request)
+    # Return the redirect target so enhanced forms avoid a duplicate detail GET.
+    if (
+        request.method == "POST" and request.headers.get("x-studio-form") == "1"
+        and request.url.path.startswith("/episodes/") and response.status_code == 303
+    ):
+        response = JSONResponse({"next": response.headers["location"]})
     if not is_public:
         response.headers.setdefault("Cache-Control", "no-store")
     return secure_response(response)
@@ -724,28 +739,147 @@ def enqueue_and_dispatch(
     return job
 
 
+def studio_context() -> dict:
+    return {
+        "settings": settings,
+        "starters": STARTERS,
+        "looks": EMMA_LOOKS,
+        "formats": FORMATS,
+        "labels": FORMAT_LABELS,
+        "bpm_ranges": FORMAT_BPM_RANGES,
+        "presets": {preset.id: preset for preset in REFERENCE_PRESETS},
+        "duration_limit": min(180, settings.max_episode_seconds),
+    }
+
+
 @app.get("/", response_class=HTMLResponse)
 def dashboard(request: Request, db: Session = Depends(get_db)):
-    episodes = db.scalars(select(Episode).order_by(Episode.created_at.desc())).all()
-    stats = {
-        "episodes": len(episodes),
-        "ready": sum(e.status in {EpisodeStatus.QC_REVIEW, EpisodeStatus.APPROVED, EpisodeStatus.PUBLISHED} for e in episodes),
-        "published": sum(e.status == EpisodeStatus.PUBLISHED for e in episodes),
-        "views": db.scalar(select(func.coalesce(func.sum(MetricSnapshot.views), 0))) or 0,
-    }
-    return templates.TemplateResponse(request, "dashboard.html", {"episodes": episodes, "stats": stats, "settings": settings})
+    # Only load what the shelf displays. Avoid decoding videos and querying
+    # mounted storage for every episode on the home page.
+    episodes = db.scalars(
+        select(Episode)
+        .options(load_only(
+            Episode.id, Episode.status, Episode.title, Episode.theme, Episode.hook,
+            Episode.duration_seconds, Episode.language, Episode.updated_at,
+        ))
+        .order_by(Episode.updated_at.desc(), Episode.id)
+    ).all()
+    covers = dict(db.execute(
+        select(Asset.episode_id, Asset.id)
+        .where(Asset.kind == AssetKind.THUMBNAIL, Asset.selected.is_(True))
+        .order_by(Asset.created_at)
+    ).all())
+    worlds = dict(db.execute(
+        select(Asset.episode_id, Asset.id)
+        .where(Asset.kind == AssetKind.CHARACTER_REFERENCE, Asset.variant == 3)
+        .order_by(Asset.created_at)
+    ).all())
+    busy = set(db.scalars(
+        select(Job.episode_id).where(Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]))
+    ))
+    return templates.TemplateResponse(request, "dashboard.html", {
+        **studio_context(), "episodes": episodes, "covers": {**worlds, **covers},
+        "busy": busy,
+    })
 
 
 @app.get("/episodes/new", response_class=HTMLResponse)
-def new_episode(request: Request):
-    return templates.TemplateResponse(
-        request,
-        "episode_form.html",
-        {
-            "settings": settings,
-            "default_music_direction": DEFAULT_MUSIC_DIRECTION,
-        },
+def new_episode(request: Request, idea: str = "", starter: str = ""):
+    return templates.TemplateResponse(request, "episode_form.html", {
+        **studio_context(), "idea": idea[:220],
+        "starter_id": starter if starter in STARTERS else "",
+    })
+
+
+def _create_episode(db: Session, payload: EpisodeCreate, *, look_id: str = NEW_EPISODE_DEFAULT_LOOK_ID,
+                    concept: dict | None = None) -> Episode:
+    if payload.duration_seconds > settings.max_episode_seconds:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Duration exceeds MAX_EPISODE_SECONDS={settings.max_episode_seconds}",
+        )
+    base = slugify(payload.title)[:170]
+    candidate = base
+    number = 2
+    while db.scalar(select(Episode.id).where(Episode.working_slug == candidate)):
+        candidate = f"{base}-{number}"
+        number += 1
+    episode = Episode(
+        working_slug=candidate,
+        concept_json={**(concept or {}), "emma_look_id": look_id},
+        **payload.model_dump(),
     )
+    db.add(episode)
+    db.commit()
+    db.refresh(episode)
+    return episode
+
+
+def _start_free_step(db: Session, episode: Episode, step: str) -> RedirectResponse:
+    """Only free transitions are automatic. A failed dispatch keeps the draft accessible."""
+    if step not in ("lyrics", "storyboard"):
+        raise ValueError("Invalid draft step")
+    location = f"/episodes/{episode.id}"
+    try:
+        if settings.app_env == "production":
+            enqueue_and_dispatch(db, episode, step)
+        else:
+            PipelineService(db, settings).run_through(episode, step)
+    except (HTTPException, RuntimeError, OSError, ValueError):
+        db.rollback()
+        logger.exception("Could not start %s on %s", step, episode.id)
+        location += "?notice=draft"
+    return RedirectResponse(location, status_code=303)
+
+
+@app.post("/episodes/quick")
+def create_guided_episode(
+    idea: str = Form(""), starter_id: str = Form(""), title: str = Form(""),
+    theme: str = Form(""), duration_seconds: int = Form(75), language: str = Form("it"),
+    target_words: str = Form(""), featured_characters: str = Form(""),
+    age_min_months: int = Form(9), age_max_months: int = Form(48),
+    bpm: int | None = Form(None), music_direction: str = Form(""),
+    visual_pacing: str = Form("gentle"), look_id: str = Form(""),
+    lyrics: str = Form(""), db: Session = Depends(get_db),
+):
+    if not 15 <= duration_seconds <= min(settings.max_episode_seconds, 180):
+        raise HTTPException(400, "Controlla la durata dell’episodio.")
+    if look_id and look_id not in {look.id for look in EMMA_LOOKS}:
+        raise HTTPException(400, "Scegli un look di Emma dal catalogo.")
+    lyrics = lyrics.replace("\r\n", "\n").strip()
+    if lyrics and (not 20 <= len(lyrics) <= 4000 or not lyric_sections(lyrics)):
+        raise HTTPException(400, "Il testo deve avere da 20 a 4000 caratteri e almeno un verso.")
+    try:
+        payload, look = guided_brief(
+            idea, starter_id=starter_id, title=title, theme=theme, target_words=target_words,
+            featured_characters=featured_characters, language=language, duration_seconds=duration_seconds,
+            age_min_months=age_min_months, age_max_months=age_max_months, bpm=bpm,
+            music_direction=music_direction, visual_pacing=visual_pacing, look_id=look_id,
+        )
+    except ValidationError as exc:
+        raise HTTPException(400, "Controlla i valori inseriti nelle opzioni della bozza.") from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    concept = {"guided": True}
+    if starter_id and not lyrics and not (target_words or featured_characters):
+        template = STARTERS[starter_id]
+        if payload.hook == template.idea and (not theme or theme == template.theme):
+            concept["starter"] = starter_id
+    episode = _create_episode(db, payload, look_id=look, concept=concept)
+    service = PipelineService(db, settings)
+    if lyrics:
+        service.update_lyrics_draft(episode, lyrics)
+    if starter_id:
+        try:
+            _apply_preset(service, episode, get_reference_preset(starter_id), look)
+        except (OSError, ValueError, ReferencePresetCatalogError, ReferenceChangeConflictError):
+            db.rollback()
+            logger.exception("Could not prepare images on %s", episode.id)
+            return reference_form_redirect(episode.id, error="Bozza salvata. Riprova a scegliere le immagini.")
+    if lyrics:
+        return RedirectResponse(f"/episodes/{episode.id}", status_code=303)
+    return _start_free_step(db, episode, "lyrics")
 
 
 @app.post("/episodes")
@@ -759,11 +893,6 @@ def create_episode_form(
     visual_pacing: str = Form("gentle"), language: str = Form("it"),
     db: Session = Depends(get_db),
 ):
-    if duration_seconds > settings.max_episode_seconds:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Duration exceeds MAX_EPISODE_SECONDS={settings.max_episode_seconds}",
-        )
     payload = EpisodeCreate(
         title=title, theme=theme, hook=hook,
         target_words=[x.strip() for x in target_words.split(",") if x.strip()],
@@ -773,48 +902,13 @@ def create_episode_form(
         music_direction=music_direction,
         visual_pacing=visual_pacing, language=language,
     )
-    base_slug = slugify(payload.title)
-    candidate = base_slug
-    number = 2
-    while db.scalar(select(Episode.id).where(Episode.working_slug == candidate)):
-        candidate = f"{base_slug}-{number}"
-        number += 1
-    episode = Episode(
-        working_slug=candidate,
-        concept_json={
-            "emma_look_id": NEW_EPISODE_DEFAULT_LOOK_ID,
-        },
-        **payload.model_dump(),
-    )
-    db.add(episode)
-    db.commit()
-    db.refresh(episode)
+    episode = _create_episode(db, payload)
     return RedirectResponse(f"/episodes/{episode.id}", status_code=303)
 
 
 @app.post("/api/episodes", status_code=201)
 def create_episode_api(payload: EpisodeCreate, db: Session = Depends(get_db)):
-    if payload.duration_seconds > settings.max_episode_seconds:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Duration exceeds MAX_EPISODE_SECONDS={settings.max_episode_seconds}",
-        )
-    base_slug = slugify(payload.title)
-    candidate = base_slug
-    number = 2
-    while db.scalar(select(Episode.id).where(Episode.working_slug == candidate)):
-        candidate = f"{base_slug}-{number}"
-        number += 1
-    episode = Episode(
-        working_slug=candidate,
-        concept_json={
-            "emma_look_id": NEW_EPISODE_DEFAULT_LOOK_ID,
-        },
-        **payload.model_dump(),
-    )
-    db.add(episode)
-    db.commit()
-    db.refresh(episode)
+    episode = _create_episode(db, payload)
     return {"id": episode.id, "status": episode.status.value, "url": f"/episodes/{episode.id}"}
 
 
@@ -823,6 +917,7 @@ def episode_detail(
     request: Request,
     episode_id: str,
     reference_error: str | None = None,
+    notice: str = "",
     db: Session = Depends(get_db),
 ):
     episode = get_episode_or_404(db, episode_id)
@@ -920,6 +1015,10 @@ def episode_detail(
         request, "episode_detail.html",
         {
             "episode": episode,
+            "notice": notice,
+            "sung_lines": list(dict.fromkeys(
+                line for _, lines in lyric_sections(episode.lyrics_text or "") for line in lines
+            )),
             "main_render": main_render,
             "short_render": short_render,
             "thumbnail": thumbnail,
@@ -1152,7 +1251,7 @@ def update_lyrics(
     db: Session = Depends(get_db),
 ):
     episode = get_episode_or_404(db, episode_id)
-    cleaned = lyrics_text.strip()
+    cleaned = lyrics_text.replace("\r\n", "\n").strip()
     if not 20 <= len(cleaned) <= 4000:
         raise HTTPException(
             status_code=400,
@@ -1174,15 +1273,18 @@ def update_lyrics(
 def approve_lyrics(
     episode_id: str,
     lyrics_text: str = Form(...),
+    prepare_storyboard: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     episode = get_episode_or_404(db, episode_id)
-    cleaned = lyrics_text.strip()
+    cleaned = lyrics_text.replace("\r\n", "\n").strip()
     if not 20 <= len(cleaned) <= 4000:
         raise HTTPException(
             status_code=400,
             detail="Lyrics must contain between 20 and 4000 characters",
         )
+    if not lyric_sections(cleaned):
+        raise HTTPException(400, "Inserisci almeno un verso oltre ai titoli delle sezioni.")
     try:
         service = PipelineService(db, settings)
         service.update_lyrics_draft(episode, cleaned)
@@ -1191,6 +1293,8 @@ def approve_lyrics(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if prepare_storyboard:
+        return _start_free_step(db, episode, "storyboard")
     return RedirectResponse(
         f"/episodes/{episode.id}#storyboard-review",
         status_code=303,
@@ -1312,6 +1416,9 @@ def get_job(job_id: str, db: Session = Depends(get_db)):
         "id": job.id,
         "episode_id": job.episode_id,
         "status": job.status.value,
+        "retryable": worker_dispatch_due(job) or (
+            job.status == JobStatus.RUNNING and PipelineService(db, settings).job_is_stale(job)
+        ),
         "attempt": job.attempt,
         "error": job.error_text,
         "result": job.result_json,
@@ -1380,6 +1487,28 @@ def reference_preset_image(preset_id: str, role: str):
     )
 
 
+def _apply_preset(service: PipelineService, episode: Episode, preset: ReferencePreset, look_id: str) -> None:
+    sources = {
+        "emma": service.selected_emma_look(episode).reference_path,
+        **preset.sources,
+    }
+    service.save_reference_pack(
+        episode,
+        sources,
+        emma_look_id=look_id,
+        source_metadata={
+            "friends": {
+                "reference_preset_id": preset.id,
+                "source_sha256": preset.friends_sha256,
+            },
+            "world": {
+                "reference_preset_id": preset.id,
+                "source_sha256": preset.world_sha256,
+            },
+        },
+    )
+
+
 @app.post("/episodes/{episode_id}/reference-preset")
 def use_reference_preset(
     episode_id: str,
@@ -1405,25 +1534,7 @@ def use_reference_preset(
             error="Il look di Emma selezionato non è valido.",
         )
     try:
-        sources = {
-            "emma": service.selected_emma_look(episode).reference_path,
-            **preset.sources,
-        }
-        service.save_reference_pack(
-            episode,
-            sources,
-            emma_look_id=selected_emma_look_id,
-            source_metadata={
-                "friends": {
-                    "reference_preset_id": preset.id,
-                    "source_sha256": preset.friends_sha256,
-                },
-                "world": {
-                    "reference_preset_id": preset.id,
-                    "source_sha256": preset.world_sha256,
-                },
-            },
-        )
+        _apply_preset(service, episode, preset, selected_emma_look_id)
     except ReferencePresetCatalogError:
         return reference_form_redirect(
             episode.id,

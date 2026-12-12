@@ -6,6 +6,20 @@ Console autonoma per progettare, produrre, revisionare e misurare **canzoni e ca
 
 L’identità pubblica è **Nuvibù** e la serie principale è **Emma & Friends**. Emma, cartoonizzata dalle reference familiari approvate, è la protagonista fissa di ogni episodio; la nuvola Nuvi è la sua spalla ricorrente. La Character Bible rende immutabili volto, occhi, capelli, silhouette e gerarchia del cast. Il guardaroba è limitato a diciannove look ufficiali precaricati: ogni episodio ne usa esattamente uno, senza cambi d’abito tra le scene. Nome, handle e marchio devono comunque essere verificati prima del lancio pubblico.
 
+## Creare un episodio
+
+Nella pagina iniziale scrivi cosa fa Emma oppure scegli **La fattoria**, **Nanna arcobaleno** o **Tennis con Ace**. Le tre storie includono un testo modificabile in italiano o in inglese, una sequenza di azioni, il look e le immagini degli amici e dell’ambiente. Cambiando l’idea si passa alla creazione libera. In **Opzioni** puoi incollare un testo tuo, scegliere il genere o modificare la durata.
+
+1. **Testo**. Leggi la bozza. Con **Approva e prepara le scene** avvii la preparazione gratuita dello storyboard.
+2. **Scene**. Apri le singole scene per modificare l’azione, il verso e la durata. Il totale si aggiorna mentre scrivi. Fino alla produzione musicale puoi anche riaprire il testo. Salvare un testo modificato elimina lo storyboard precedente.
+3. **Musica**. In produzione, controlla il costo e conferma la generazione del brano.
+4. **Video**. Ascolta il brano e verifica le immagini. Scegli un set pronto o carica amici e sfondo. Il video richiede una seconda conferma di spesa.
+5. **Revisione**. Guarda video e Short, scegli la copertina e controlla l’esito delle verifiche. La pubblicazione su YouTube richiede un’azione separata.
+
+Le lavorazioni in corso si aggiornano automaticamente. I dettagli tecnici e i singoli file sono in fondo alla pagina dell’episodio. Gli episodi e i collegamenti esistenti restano validi.
+
+Il rilascio ordinario con `deploy/cloud-run.sh` non importa episodi. Il vecchio import di Wimbledon è disponibile solo impostando esplicitamente `IMPORT_WIMBLEDON_EPISODE=1`. I caratteri Nunito e DM Sans sono distribuiti con le licenze OFL nella cartella `app/static/fonts`.
+
 ## Stato del progetto
 
 ### Implementato
@@ -71,7 +85,7 @@ Non è possibile caricare una reference Emma arbitraria. La scelta viene
 registrata sull’episodio e resta la stessa per tutte le scene, i retry, il
 video, lo Short e la thumbnail.
 
-I nuovi episodi usano **Rosa confetto** come preselezione. Per compatibilità,
+Il look di base è **Rosa confetto**. Le storie illustrate e le ninne nanne hanno un look dedicato. Per compatibilità,
 un episodio esistente privo di una scelta registrata usa
 **Classico Nuvibù**. Appena la produzione video inizia, il look è bloccato.
 La piattaforma conserva una copia specifica della reference con l’episodio e
