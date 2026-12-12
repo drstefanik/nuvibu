@@ -23,6 +23,7 @@ ORIGIN = {"origin": "http://testserver"}
 @pytest.fixture
 def studio(tmp_path, monkeypatch):
     with configured_client(tmp_path, monkeypatch) as client:
+        monkeypatch.setattr(main.settings, "provider_mode", "mock")
         monkeypatch.setattr(main.settings, "storage_root", tmp_path / "media")
         main.settings.ensure_directories()
         _login(client)
@@ -59,11 +60,12 @@ def test_quick_create_and_two_free_steps(studio):
     assert 'data-current="lyrics-review"' in page.text
     assert "3/3 completo" in page.text
     assert "Nanna stellata" in page.text
-    assert "robot" not in page.text.lower()
     with contextmanager(main.app.dependency_overrides[get_db])() as db:
         episode = db.get(Episode, url.rsplit("/", 1)[1])
         service = PipelineService(db, main.settings)
         assert episode.bpm == 72
+        assert "rassicurante" in episode.music_direction
+        assert "robot" not in episode.music_direction.lower()
         assert service.reference_pack_complete(episode)
         assert not service.content_is_approved(episode, "lyrics")
         song = episode.lyrics_text
